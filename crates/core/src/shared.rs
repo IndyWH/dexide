@@ -12,7 +12,7 @@ use std::{
 };
 
 use crossbeam_queue::ArrayQueue;
-use dexide_engine::{Cartridge, Program, Tuning, program::{PROGRAM_SIZE, offset}};
+use dexide_engine::{Cartridge, Program, Tuning, chords::Song, program::{PROGRAM_SIZE, offset}};
 
 use crate::params::{Target, index, params};
 
@@ -23,6 +23,10 @@ pub enum Command {
     Cartridge(Box<Cartridge>),
     Tuning(Arc<Tuning>),
     Panic,
+    /// The arp forgets its chord.
+    LetGo,
+    /// A chord pad is pressed or let go.
+    Pad(u8, bool),
     /// Send the voice, or the whole bank, to a DX7.
     SendVoice,
     SendBank,
@@ -85,6 +89,22 @@ pub struct Meters {
     pub voices: AtomicUsize,
     /// Counts notes played, so that the display can show that MIDI arrives.
     pub midi: AtomicU32,
+    /// The arp's chord, one bit for each note.
+    pub arp_notes: [AtomicU32; 4],
+    /// Keys that are down, one bit each.
+    pub keys: [AtomicU32; 4],
+    /// The major key the chord belongs to, 0 for C.
+    pub arp_key: AtomicU8,
+    /// The step that plays, or `usize::MAX`.
+    pub arp_step: AtomicUsize,
+    /// The music program's tempo in hundredths, or 0 if it gives none.
+    pub tempo: AtomicU32,
+    /// Where the line of chords is, in sixteenths times 256, or `usize::MAX`.
+    pub chord_place: AtomicUsize,
+    /// The chord pad that sounds, or `u8::MAX`.
+    pub chord_pad: AtomicU8,
+    /// Where the song was, in quarter notes, for a sound card that comes back.
+    pub(crate) chord_beat: AtomicU64,
 }
 
 impl Default for Meters {
@@ -96,6 +116,14 @@ impl Default for Meters {
             pitch_stage: AtomicU8::new(u8::MAX),
             voices: AtomicUsize::new(0),
             midi: AtomicU32::new(0),
+            arp_notes: Default::default(),
+            keys: Default::default(),
+            arp_key: AtomicU8::new(0),
+            arp_step: AtomicUsize::new(usize::MAX),
+            tempo: AtomicU32::new(0),
+            chord_place: AtomicUsize::new(usize::MAX),
+            chord_pad: AtomicU8::new(u8::MAX),
+            chord_beat: AtomicU64::new(0),
         }
     }
 }
@@ -119,6 +147,13 @@ pub struct Shared {
     cc_map: [AtomicU16; 128],
     learning: AtomicUsize,
     pub meters: Meters,
+    /// Beats of the arp's pulse that were added or taken away by hand, one bit for each of 16 steps.
+    pub arp_flips: AtomicU16,
+    pub(crate) song: Mutex<Song>,
+    /// Goes up with every change of the song.
+    pub(crate) song_count: AtomicU32,
+    /// The Play button of the desktop app. In a music program the song says when to play.
+    pub playing: AtomicBool,
     pub normalize_velocity: AtomicBool,
     /// Send every edit as a DX7 parameter change.
     pub send_edits: AtomicBool,
@@ -145,6 +180,10 @@ impl Shared {
             cc_map: std::array::from_fn(|_| AtomicU16::new(NONE)),
             learning: AtomicUsize::new(usize::MAX),
             meters: Meters::default(),
+            arp_flips: AtomicU16::new(0),
+            song: Mutex::default(),
+            song_count: AtomicU32::new(1),
+            playing: AtomicBool::new(false),
             normalize_velocity: AtomicBool::new(false),
             send_edits: AtomicBool::new(false),
             sysex_channel: AtomicU8::new(0),
@@ -207,6 +246,10 @@ impl Shared {
         if v != self.value(i) {
             self.store(i, v);
             self.for_audio.set(i);
+            if i == index::ARP + index::arp::BEATS {
+                // A new rhythm starts clean.
+                self.arp_flips.store(0, Relaxed);
+            }
             let _ = self.host_events.push(HostEvent::Value(i, v));
         }
     }
@@ -348,10 +391,13 @@ impl Shared {
         let m = &self.meters;
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
         let mut add = |v: u64| hash = (hash ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23);
-        self.values.iter().chain(&m.op).chain([&m.vu, &m.midi]).for_each(|v| add(v.load(Relaxed) as u64));
+        self.values.iter().chain(&m.op).chain(&m.arp_notes).chain([&m.vu, &m.midi, &m.tempo]).for_each(|v| add(v.load(Relaxed) as u64));
         self.voice.iter().chain(&m.stage).chain([&m.pitch_stage]).for_each(|v| add(v.load(Relaxed) as u64));
         self.cc_map.iter().for_each(|v| add(v.load(Relaxed) as u64));
-        [&self.slot, &self.learning, &m.voices].into_iter().for_each(|v| add(v.load(Relaxed) as u64));
+        add(self.arp_flips.load(Relaxed) as u64);
+        add((self.song_count.load(Relaxed) as u64) << 1 | self.playing.load(Relaxed) as u64);
+        add((m.chord_place.load(Relaxed) as u64) << 8 | m.chord_pad.load(Relaxed) as u64);
+        [&self.slot, &self.learning, &m.voices, &m.arp_step].into_iter().for_each(|v| add(v.load(Relaxed) as u64));
         hash
     }
 

@@ -1,9 +1,9 @@
 //! The audio thread's side: applies changes, runs the engine and reports back.
 
-use std::sync::{Arc, atomic::Ordering::*};
+use std::sync::{Arc, atomic::{AtomicU32, Ordering::*}};
 
 use dexide_engine::{
-    Cartridge, Engine, Event, Host, MonoPriority, Program, Synth,
+    Cartridge, Engine, Event, arp::{Arp, Output}, chords::{self, Chords}, Host, MonoPriority, Program, Synth,
     program::{LoadResult, PROGRAM_SIZE, SYSEX_SIZE, max_value, offset},
 };
 
@@ -14,8 +14,18 @@ use crate::{
     shared::{Command, HostEvent, Shared},
 };
 
+pub use dexide_engine::arp::Transport;
+
 pub struct AudioCore {
     pub synth: Synth,
+    arp: Arp,
+    chords: Chords,
+    /// The change of the song that `chords` has.
+    song_count: u32,
+    /// What the chords send on in one buffer.
+    chord_plan: Box<[(usize, chords::Output); MAX_PLAN]>,
+    /// What the arp sends to the synth in one buffer.
+    plan: Box<[(usize, Output); MAX_PLAN]>,
     link: Link,
 }
 
@@ -29,9 +39,20 @@ struct Link {
 
 /// Room for a few bank dumps between two reads.
 const MIDI_OUT_ROOM: usize = 32 * 1024;
+const MAX_PLAN: usize = 1024;
 
 impl AudioCore {
     pub fn new(shared: Arc<Shared>, sample_rate: f64) -> Self {
+        Self::make(shared, sample_rate, false)
+    }
+
+    /// Takes the place of an earlier one, whose sound card went away. Keys that are down and a chord
+    /// that was playing carry on.
+    pub fn again(shared: Arc<Shared>, sample_rate: f64) -> Self {
+        Self::make(shared, sample_rate, true)
+    }
+
+    fn make(shared: Arc<Shared>, sample_rate: f64, again: bool) -> Self {
         let mut synth = Synth::new(sample_rate);
         synth.live_tuning = MtsClient::new().map(|m| Box::new(m) as _);
         synth.cartridge = shared.bank().cartridge.clone();
@@ -42,19 +63,44 @@ impl AudioCore {
         shared.refresh_audio();
         shared.program_loaded.store(true, Release);
         let mut core =
-            Self { synth, link: Link { shared, publish_bank: false, midi_out: Vec::with_capacity(MIDI_OUT_ROOM) } };
+            Self {
+                synth,
+                arp: Arp::new(sample_rate),
+                chords: Chords::new(sample_rate),
+                song_count: 0,
+                chord_plan: Box::new([(0, chords::Output::Passed(0)); MAX_PLAN]),
+                plan: Box::new([(0, Output::Passed(0)); MAX_PLAN]),
+                link: Link { shared, publish_bank: false, midi_out: Vec::with_capacity(MIDI_OUT_ROOM) },
+            };
+        let bits = |parts: &[AtomicU32; 4]| parts.iter().enumerate().fold(0, |all, (i, p)| all | (p.load(Relaxed) as u128) << (32 * i));
+        let meters = &core.link.shared.meters;
+        let (down, held) = if again { (bits(&meters.keys), bits(&meters.arp_notes)) } else { (0, 0) };
+        if down != 0 {
+            // Before the messages that wait, as some of these keys may be let go in them.
+            core.synth.load_program(&core.link.shared.program());
+            for n in (0..128u8).filter(|n| down >> n & 1 != 0) {
+                core.arp.midi(&[0x90, n, 100], 0);
+                core.synth.midi(&[0x90, n, 100], &mut core.link);
+            }
+        }
+        if again {
+            core.chords.go_to(f64::from_bits(core.link.shared.meters.chord_beat.load(Relaxed)));
+        }
         core.sync();
+        core.arp.carry_on(held);
         core
     }
 
     /// Takes in what changed since the last buffer.
     fn sync(&mut self) {
-        let Self { synth, link } = self;
+        let Self { synth, link, arp, chords, song_count, .. } = self;
         let shared = link.shared.clone();
         while let Some(c) = shared.commands.pop() {
             let used = match c {
                 Command::Midi(m) => {
-                    synth.midi(&m, link);
+                    if !arp.midi(&m, 0) {
+                        synth.midi(&m, link);
+                    }
                     None
                 }
                 Command::Sysex(data) => {
@@ -68,6 +114,17 @@ impl AudioCore {
                 Command::Tuning(t) => Some(Command::Tuning(synth.set_tuning(t))),
                 Command::Panic => {
                     synth.panic();
+                    arp.reset();
+                    chords.reset();
+                    shared.playing.store(false, Relaxed);
+                    None
+                }
+                Command::LetGo => {
+                    arp.let_go();
+                    None
+                }
+                Command::Pad(pad, down) => {
+                    chords.press(pad, down);
                     None
                 }
                 Command::SendVoice => {
@@ -90,6 +147,15 @@ impl AudioCore {
         }
         synth.normalize_velocity = shared.normalize_velocity.load(Relaxed);
         shared.drain_for_audio(|i| link.apply(synth, i, shared.value(i)));
+        let (settings, timing) = crate::arp::settings(&shared);
+        arp.set(settings, timing);
+        chords.set(crate::chords::settings(&shared));
+        let count = shared.song_count.load(Acquire);
+        if count != *song_count && let Some(song) = shared.try_song() {
+            chords.set_song(&song);
+            *song_count = count;
+        }
+        arp.switch(shared.is_on(index::ARP + index::arp::ON), |m| synth.midi(&m, link));
         if link.publish_bank {
             if let Some(mut bank) = shared.try_bank() {
                 bank.cartridge.clone_from(&synth.cartridge);
@@ -101,11 +167,56 @@ impl AudioCore {
 
     /// Fills `out` with mono sound.
     pub fn process(&mut self, out: &mut [f32], events: &[Event]) {
+        self.process_in_song(out, events, &Transport::default());
+    }
+
+    /// The same, with the music program's tempo and position for the arp.
+    pub fn process_in_song(&mut self, out: &mut [f32], events: &[Event], transport: &Transport) {
         let _guard = NoDenormals::new();
         self.sync();
-        let Self { synth, link } = self;
-        synth.process(out, events, link);
+        let Self { synth, link, arp, plan, chords, chord_plan, .. } = self;
+        if chords.is_idle() {
+            arp.drive(false, false, 0);
+            play(synth, link, arp, plan, out, events, transport);
+        } else {
+            let playing = link.shared.playing.load(Relaxed);
+            let song = chords.transport(transport, playing);
+            let mut driven = chords.is_sounding();
+            let mut n = 0;
+            chords.process(out.len(), events, transport, playing, arp.is_on(), |at, what| {
+                if n < MAX_PLAN {
+                    chord_plan[n] = (at, what);
+                    n += 1;
+                }
+            });
+            driven |= chords.is_sounding() || chords.is_running();
+            // While the line plays, the keys are free for a tune on top.
+            arp.drive(driven, chords.is_running(), chords.major_key());
+            // Only the arp has to know which notes are chords.
+            let size = if arp.is_on() { 4 } else { 3 };
+            let mut list = [Event { at: 0, data: &[] }; MAX_PLAN];
+            for (event, (at, what)) in list.iter_mut().zip(&chord_plan[..n]) {
+                let data = match what {
+                    chords::Output::Passed(i) => events[*i].data,
+                    chords::Output::Note(m) => &m[..size],
+                };
+                *event = Event { at: *at, data };
+            }
+            play(synth, link, arp, plan, out, &list[..n], &song);
+        }
         let m = &link.shared.meters;
+        for (i, part) in m.arp_notes.iter().enumerate() {
+            part.store((arp.held() >> (32 * i)) as u32, Relaxed);
+        }
+        for (i, part) in m.keys.iter().enumerate() {
+            part.store(((arp.down() & !chords.sounding()) >> (32 * i)) as u32, Relaxed);
+        }
+        m.chord_place.store(chords.place().map_or(usize::MAX, |p| (p * 256.0) as usize), Relaxed);
+        m.chord_pad.store(chords.pad().unwrap_or(u8::MAX), Relaxed);
+        m.chord_beat.store(chords.beat().to_bits(), Relaxed);
+        m.arp_key.store(arp.key(), Relaxed);
+        m.arp_step.store(arp.step().unwrap_or(usize::MAX), Relaxed);
+        m.tempo.store(transport.tempo.map_or(0, |t| (t * 100.0).round() as u32), Relaxed);
         if !events.is_empty() {
             m.midi.fetch_add(1, Relaxed);
         }
@@ -127,6 +238,23 @@ impl AudioCore {
         }
     }
 
+    /// Stops everything, as when the music program goes back to the start.
+    pub fn reset(&mut self) {
+        self.synth.panic();
+        self.arp.reset();
+        self.chords.reset();
+    }
+
+    /// True while there may be notes to come, even if nothing sounds right now.
+    pub fn is_awake(&self) -> bool {
+        self.arp_is_playing() || !self.chords.is_idle()
+    }
+
+    /// True while the arp has a chord to play.
+    pub fn arp_is_playing(&self) -> bool {
+        self.arp.is_on() && self.arp.held() != 0
+    }
+
     /// Hands over the MIDI to send out, one message at a time.
     pub fn take_midi_out(&mut self, mut f: impl FnMut(&[u8])) {
         let mut rest = &self.link.midi_out[..];
@@ -136,6 +264,42 @@ impl AudioCore {
         }
         self.link.midi_out.clear();
     }
+}
+
+/// The events go through the arp, if it is on, and into the synth.
+fn play(
+    synth: &mut Synth,
+    link: &mut Link,
+    arp: &mut Arp,
+    plan: &mut [(usize, Output); MAX_PLAN],
+    out: &mut [f32],
+    events: &[Event],
+    transport: &Transport,
+) {
+    if !arp.is_on() {
+        for e in events {
+            arp.midi(e.data, e.at);
+        }
+        return synth.process(out, events, link);
+    }
+    let mut n = 0;
+    arp.process(out.len(), events, transport, |at, what| {
+        let room = n < MAX_PLAN;
+        if room {
+            plan[n] = (at, what);
+            n += 1;
+        }
+        room
+    });
+    let mut list = [Event { at: 0, data: &[] }; MAX_PLAN];
+    for (event, (at, what)) in list.iter_mut().zip(&plan[..n]) {
+        let data = match what {
+            Output::Passed(i) => events[*i].data,
+            Output::Midi(m) => &m[..],
+        };
+        *event = Event { at: *at, data };
+    }
+    synth.process(out, &list[..n], link);
 }
 
 impl Link {
@@ -210,6 +374,8 @@ impl Link {
                 c.porta_time = (v * 127.0 / 99.0) as i32;
                 c.porta_on = c.porta_time > 0;
             }
+            // Read all together in `sync`.
+            Target::Arp => {}
             Target::Mpe | Target::MpeBend => {
                 synth.set_mpe(s.is_on(index::MPE), s.value(index::MPE_BEND) as i32);
             }

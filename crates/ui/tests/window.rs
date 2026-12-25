@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use dexide_core::{Settings, Shared, banks, params::index as ix};
-use dexide_ui::{Gui, HEIGHT, WIDTH};
+use dexide_ui::{Gui, HEIGHT, Page, WIDTH};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 
 struct Window {
@@ -85,7 +85,7 @@ impl Window {
 #[test]
 fn clicking_and_keys_pick_an_operator() {
     let mut w = Window::new();
-    w.click(680.0, 300.0);
+    w.click(680.0, 342.0);
     assert_eq!(w.gui.selected, 3);
     w.key(Key::Num5, true);
     w.key(Key::Num5, false);
@@ -100,7 +100,7 @@ fn dragging_a_dot_moves_speed_and_level() {
     let level = ix::operator(1, ix::op::LEVEL + 1);
     let before = (s.value(rate), s.value(level));
     // The second dot of operator 1's envelope in the first sound.
-    w.drag((137.0, 389.0), (107.0, 429.0));
+    w.drag((137.0, 431.0), (107.0, 471.0));
     let after = (s.value(rate), s.value(level));
     assert!(after.0 > before.0 + 10.0, "left is faster: {before:?} to {after:?}");
     assert!(after.1 < before.1 - 20.0, "down is quieter: {before:?} to {after:?}");
@@ -112,11 +112,11 @@ fn a_knob_follows_the_mouse_and_a_double_click_brings_it_back() {
     let s = w.shared();
     let level = ix::operator(1, ix::op::OUT_LEVEL);
     assert_eq!(s.value(level), 99.0);
-    w.drag((768.0, 404.0), (768.0, 454.0));
+    w.drag((768.0, 446.0), (768.0, 496.0));
     assert!(s.value(level) < 80.0);
     for _ in 0..2 {
-        w.button(pos2(768.0, 404.0), true);
-        w.button(pos2(768.0, 404.0), false);
+        w.button(pos2(768.0, 446.0), true);
+        w.button(pos2(768.0, 446.0), false);
     }
     assert_eq!(s.value(level), 99.0);
 }
@@ -124,7 +124,7 @@ fn a_knob_follows_the_mouse_and_a_double_click_brings_it_back() {
 #[test]
 fn a_sound_button_loads_its_sound() {
     let mut w = Window::new();
-    w.click(234.0, 764.0);
+    w.click(234.0, 806.0);
     let s = w.shared();
     assert_eq!(s.slot(), 9);
     assert_eq!(s.program(), s.bank().cartridge.unpack(9));
@@ -160,6 +160,39 @@ fn the_computer_keyboard_plays_and_lets_go() {
     assert_eq!(take(&mut w), [[0x80, 73, 0]]);
 }
 
+#[test]
+fn the_arp_has_a_tab_and_its_light_is_a_switch() {
+    use ix::{ARP, arp};
+    let mut w = Window::new();
+    let s = w.shared();
+    let on = |s: &Shared| s.is_on(ARP + arp::ON);
+    // The light switches the arp and leaves the page where it is.
+    w.click(193.0, 110.0);
+    assert!(on(&s) && w.gui.page == Page::Synth);
+    w.click(135.0, 110.0);
+    assert!(on(&s) && w.gui.page == Page::Arp);
+    w.click(193.0, 110.0);
+    assert!(!on(&s) && w.gui.page == Page::Arp);
+
+    // The third light of the pulse.
+    w.click(212.0, 415.0);
+    assert_eq!(s.arp_flips.load(std::sync::atomic::Ordering::Relaxed), 0b100);
+    // The next shape, and round from the last to the first.
+    w.click(720.0, 591.0);
+    assert_eq!(s.value(ARP + arp::SHAPE), 8.0);
+    s.set(ARP + arp::SHAPE, 48.0);
+    w.click(720.0, 591.0);
+    assert_eq!(s.value(ARP + arp::SHAPE), 1.0);
+    // Density follows the mouse.
+    w.drag((787.0, 542.0), (787.0, 582.0));
+    assert!(s.value(ARP + arp::DENSITY) < 70.0);
+    let dice = s.value(ARP + arp::DICE);
+    w.click(1087.0, 725.0);
+    assert_ne!(s.value(ARP + arp::DICE), dice);
+    w.click(60.0, 110.0);
+    assert_eq!(w.gui.page, Page::Synth);
+}
+
 /// For the tests that write banks, as they share a folder.
 static FOLDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -173,8 +206,8 @@ fn saving_twice_keeps_both_sounds() {
         w.gui.shared.select(3);
         w.gui.open("save");
         w.frame(vec![]);
-        w.click(250.0, 330.0 + 14.0 + slot * 36.0);
-        w.click(953.0, 668.0);
+        w.click(250.0, 351.0 + 14.0 + slot * 36.0);
+        w.click(953.0, 689.0);
         w.gui.open("");
         w.frame(vec![]);
     };
@@ -196,7 +229,7 @@ fn a_monkey_at_the_controls() {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (seed >> 33) as u32 % n
     };
-    let pages = ["", "sounds", "save", "algorithms", "Playing", "Controllers", "Engine and size", "Tuning", "DX7 link", "About"];
+    let pages = ["", "arp", "arp", "chords", "chord sets", "synth", "sounds", "save", "algorithms", "Playing", "Controllers", "Engine and size", "Tuning", "DX7 link", "About"];
     for i in 0..1500 {
         if i % 25 == 0 {
             w.gui.open(pages[r(pages.len() as u32) as usize]);
@@ -228,4 +261,93 @@ fn a_monkey_at_the_controls() {
     // The state it leaves behind can be saved and read again.
     let s = w.shared();
     Shared::new().load_state(&s.save_state()).unwrap();
+}
+
+#[test]
+fn the_chords_can_be_chosen_edited_and_undone() {
+    use dexide_core::{
+        AudioCore,
+        params::index::{ARP, CHORDS, arp, chords},
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut w = Window::new();
+    let s = w.shared();
+    let mut core = AudioCore::new(s.clone(), 48000.0);
+    let mut out = [0f32; 480];
+    let line = |s: &dexide_core::Shared| -> Vec<String> {
+        let (song, key) = (s.song(), s.value(CHORDS + chords::KEY) as u8);
+        let part = s.value(CHORDS + chords::PART) as usize;
+        song.parts[part].blocks().iter().map(|b| song.pads[b.pad as usize].name(key, song.minor)).collect()
+    };
+    w.click(260.0, 110.0);
+    assert!(w.gui.page == Page::Chords && !s.is_on(CHORDS + chords::ON));
+    w.click(329.0, 110.0);
+    assert!(s.is_on(CHORDS + chords::ON), "the light on the tab is a switch");
+    assert_eq!(line(&s), ["C", "G", "Am", "F"]);
+
+    // The list of sets.
+    w.click(146.0, 199.0);
+    w.click(505.0, 397.0);
+    assert_eq!(line(&s), ["D", "Bm", "Em", "A"]);
+    assert_eq!((s.value(CHORDS + chords::KEY), s.value(ARP + arp::TEMPO)), (2.0, 107.0));
+    w.click(241.0, 247.0);
+    assert_eq!(line(&s), ["E♭", "Cm", "Fm", "B♭"], "a key higher");
+
+    // A pad sounds while the mouse is down, and only then. The line is full, so it stays.
+    w.frame(vec![Event::PointerMoved(pos2(550.0, 240.0))]);
+    w.button(pos2(550.0, 240.0), true);
+    (0..10).for_each(|_| core.process(&mut out, &[]));
+    assert_eq!(s.meters.chord_pad.load(Relaxed), 2);
+    w.button(pos2(550.0, 240.0), false);
+    w.frame(vec![]);
+    core.process(&mut out, &[]);
+    assert_eq!(s.meters.chord_pad.load(Relaxed), u8::MAX);
+    assert_eq!(line(&s).len(), 4);
+
+    // A chord of the line is marked, changed, shortened, moved and taken away.
+    w.click(460.0, 560.0);
+    w.click(660.0, 240.0);
+    assert_eq!(line(&s), ["E♭", "B♭", "Fm", "B♭"]);
+    w.click(645.0, 478.0);
+    let block = |s: &dexide_core::Shared, i: usize| s.song().parts[0].blocks()[i];
+    assert_eq!((block(&s, 1).start, block(&s, 1).len), (32, 8));
+    w.drag((350.0, 580.0), (421.0, 580.0));
+    assert_eq!((block(&s, 1).start, block(&s, 1).len), (40, 8), "two beats later");
+    w.drag((456.0, 580.0), (491.0, 580.0));
+    assert_eq!((block(&s, 1).start, block(&s, 1).len), (40, 12), "a beat longer");
+    w.click(1021.0, 478.0);
+    assert_eq!(line(&s), ["E♭", "Fm", "B♭"]);
+    for _ in 0..5 {
+        w.click(1098.0, 478.0);
+    }
+    assert_eq!(line(&s), ["E♭", "Cm", "Fm", "B♭"], "back, step by step");
+    w.click(1098.0, 478.0);
+    assert_eq!((line(&s).join(" "), s.value(ARP + arp::TEMPO)), ("C G Am F".into(), 120.0));
+
+    // An empty part fills up from the pads.
+    w.click(178.0, 478.0);
+    for x in [328.0, 660.0, 550.0] {
+        w.click(x, 240.0);
+    }
+    assert_eq!(line(&s), ["C", "F", "Em"]);
+
+    // A chord from the keys.
+    s.midi([0x90, 62, 90]);
+    s.midi([0x90, 66, 90]);
+    s.midi([0x90, 69, 90]);
+    core.process(&mut out, &[]);
+    w.click(204.0, 381.0);
+    assert_eq!(line(&s), ["C", "F", "D"]);
+
+    // Space plays and stops.
+    for (space, on) in [(true, true), (false, true), (true, false), (false, false)] {
+        w.key(Key::Space, space);
+        assert_eq!(s.playing.load(Relaxed), on);
+    }
+    w.click(1005.0, 110.0);
+    assert!(s.playing.load(Relaxed));
+    core.process(&mut out, &[]);
+    w.frame(vec![]);
+    w.click(1005.0, 110.0);
+    assert!(!s.playing.load(Relaxed));
 }

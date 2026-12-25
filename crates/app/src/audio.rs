@@ -1,8 +1,11 @@
 //! The sound card.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering::*},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::*},
+    },
+    time::{Duration, Instant},
 };
 
 use cpal::{
@@ -10,6 +13,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use dexide_core::{AudioCore, Settings, Shared};
+use eframe::egui;
 
 use crate::midi::MIDI_OUT;
 
@@ -24,15 +28,28 @@ pub struct Output {
     status: String,
     /// Set by the audio system when the device goes away.
     lost: Arc<AtomicBool>,
+    opened: Instant,
+    /// To wake the window, which sleeps when nothing moves.
+    window: egui::Context,
 }
+
+/// How long to wait before a device that failed is tried again.
+const REST: Duration = Duration::from_millis(500);
 
 fn name(d: &Device) -> Option<String> {
     d.description().ok().map(|d| d.name().to_string())
 }
 
 impl Output {
-    pub fn new(shared: &Arc<Shared>, settings: &Settings) -> Self {
-        let mut o = Self { stream: None, names: Vec::new(), status: String::new(), lost: Default::default() };
+    pub fn new(shared: &Arc<Shared>, settings: &Settings, window: &egui::Context) -> Self {
+        let mut o = Self {
+            stream: None,
+            names: Vec::new(),
+            status: String::new(),
+            lost: Default::default(),
+            opened: Instant::now(),
+            window: window.clone(),
+        };
         o.open(shared, settings);
         o
     }
@@ -55,16 +72,20 @@ impl Output {
         &self.status
     }
 
-    /// Opens the device again if it was unplugged.
+    /// Opens the device again if it was unplugged or gave up. Keys that are down carry on.
     pub fn recover(&mut self, shared: &Arc<Shared>, settings: &Settings) {
-        if self.lost.swap(false, Acquire) {
-            self.open(shared, settings);
+        if self.lost.load(Acquire) {
+            match REST.checked_sub(self.opened.elapsed()) {
+                Some(rest) => self.window.request_repaint_after(rest),
+                None => self.open(shared, settings),
+            }
         }
     }
 
     pub fn open(&mut self, shared: &Arc<Shared>, settings: &Settings) {
         self.stream = None; // the old stream has to let go of the device first
         self.lost.store(false, Release);
+        self.opened = Instant::now();
         match self.try_open(shared, settings) {
             Ok((stream, status)) => {
                 self.stream = Some(stream);
@@ -119,9 +140,9 @@ impl Output {
         config: StreamConfig,
         shared: &Arc<Shared>,
     ) -> Result<Stream, cpal::Error> {
-        let mut core = AudioCore::new(shared.clone(), config.sample_rate as f64);
+        let mut core = AudioCore::again(shared.clone(), config.sample_rate as f64);
         let channels = config.channels as usize;
-        let lost = self.lost.clone();
+        let (lost, window) = (self.lost.clone(), self.window.clone());
         let mut mono = [0f32; CHUNK];
         device.build_output_stream(
             config,
@@ -146,7 +167,9 @@ impl Output {
             },
             move |e| {
                 if !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied) {
-                    lost.store(true, Release);
+                    if !lost.swap(true, AcqRel) {
+                        window.request_repaint();
+                    }
                 }
             },
             None,

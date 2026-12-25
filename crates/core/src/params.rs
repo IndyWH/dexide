@@ -36,6 +36,8 @@ pub enum Target {
     Portamento,
     Mpe,
     MpeBend,
+    /// The arp and the chords read all their settings at once.
+    Arp,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +58,13 @@ pub const CURVES: &[&str] = &["−LIN", "−EXP", "+EXP", "+LIN"];
 pub const ENGINES: &[&str] = &["Modern (24-bit)", "Mark I", "OPL"];
 pub const PRIORITIES: &[&str] = &["Low note", "High note", "Last note"];
 pub const MOD_SOURCES: [&str; 4] = ["Wheel", "Foot", "Breath", "Aftertouch"];
+pub const ARP_HOLDS: &[&str] = &["Stop", "Keep playing", "Collect notes", "Keys on and off"];
+pub const ARP_RATES: &[&str] = &["1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"];
+pub const ARP_STARTS: &[&str] = &["Restart", "In time"];
+/// The major key that has the same notes, as letters go.
+pub const CHORD_KEYS: &[&str] = &["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+pub const CHORD_PARTS: &[&str] = &["A", "B", "C", "D", "E", "F", "G", "H"];
+pub const CHORD_BASS: &[&str] = &["As written", "Add a deep root", "Leave out"];
 const ON_OFF: &[&str] = &["Off", "On"];
 
 /// Where each parameter sits in the list.
@@ -92,7 +101,58 @@ pub mod index {
     pub const BEND_STEP: usize = AFTER_OPS + 22;
     pub const MPE: usize = AFTER_OPS + 23;
     pub const MPE_BEND: usize = AFTER_OPS + 24;
-    pub const COUNT: usize = AFTER_OPS + 25;
+    pub const ARP: usize = AFTER_OPS + 25;
+    pub const CHORDS: usize = ARP + arp::SIZE;
+    pub const COUNT: usize = CHORDS + chords::SIZE;
+
+    /// The settings of the chord sequencer, counted from `CHORDS`.
+    pub mod chords {
+        pub const ON: usize = 0;
+        pub const PART: usize = 1;
+        pub const KEY: usize = 2;
+        pub const SMOOTH: usize = 3;
+        pub const STRUM: usize = 4;
+        pub const SPREAD: usize = 5;
+        pub const LOUDNESS: usize = 6;
+        pub const HUMAN: usize = 7;
+        pub const OCTAVE: usize = 8;
+        pub const BASS: usize = 9;
+        pub const KEYS: usize = 10;
+        pub const SIZE: usize = 11;
+    }
+
+    /// The arp's settings, counted from `ARP`.
+    pub mod arp {
+        pub const ON: usize = 0;
+        pub const HOLD: usize = 1;
+        pub const TEMPO: usize = 2;
+        pub const RATE: usize = 3;
+        pub const START: usize = 4;
+        pub const STEPS: usize = 5;
+        pub const SWING: usize = 6;
+        pub const HUMAN: usize = 7;
+        pub const PULSE_ON: usize = 8;
+        pub const PULSE_NOTES: usize = 9;
+        pub const BEATS: usize = 10;
+        pub const TURN: usize = 11;
+        pub const PULSE_LENGTH: usize = 12;
+        pub const PULSE_LOUDNESS: usize = 13;
+        pub const PULSE_OCTAVE: usize = 14;
+        pub const RUN_ON: usize = 15;
+        pub const SHAPE: usize = 16;
+        pub const DENSITY: usize = 17;
+        pub const SHIFT: usize = 18;
+        pub const OCTAVES: usize = 19;
+        pub const RUN_LENGTH: usize = 20;
+        pub const RUN_LOUDNESS: usize = 21;
+        pub const RUN_OCTAVE: usize = 22;
+        pub const EXTRA: usize = 23;
+        pub const REPEATS: usize = 24;
+        pub const LEAPS: usize = 25;
+        pub const ONLY_RUN: usize = 26;
+        pub const DICE: usize = 27;
+        pub const SIZE: usize = 28;
+    }
 
     /// Within an operator.
     pub mod op {
@@ -137,6 +197,7 @@ fn param(id: &str, name: &str, group: &str, kind: Kind, range: (f32, f32), defau
 fn build() -> Vec<Param> {
     use Kind::*;
     use Target::*;
+    use dexide_engine::arp::pattern::{PULSE_NOTES, SHAPES};
     // The synth starts with the first built-in sound, so its values are the defaults.
     let init = dexide_engine::Cartridge::parse(crate::banks::BUILT_IN[0].1).0.unpack(0).0;
     let mut v = Vec::with_capacity(index::COUNT);
@@ -215,6 +276,51 @@ fn build() -> Vec<Param> {
     v.push(param("pitchStep", "Bend step", "Play", Int, (0.0, 12.0), 0.0, BendStep));
     v.push(param("mpeEnabled", "MPE", "Play", Bool, (0.0, 1.0), 0.0, Mpe));
     v.push(param("mpeBendRange", "MPE bend range", "Play", Int, (0.0, 96.0), 48.0, MpeBend));
+    let mut arp = |id: &str, name: &str, kind: Kind, min: f32, max: f32, default: f32| {
+        v.push(param(&format!("arp{id}"), &format!("Arp {name}"), "Arp", kind, (min, max), default, Arp));
+    };
+    arp("On", "on", Bool, 0.0, 1.0, 0.0);
+    arp("Hold", "after keys", Choice(ARP_HOLDS), 0.0, 0.0, 0.0);
+    arp("Tempo", "tempo", Int, 40.0, 240.0, 120.0);
+    arp("Rate", "step length", Choice(ARP_RATES), 0.0, 0.0, 3.0);
+    arp("Start", "new chord", Choice(ARP_STARTS), 0.0, 0.0, 1.0);
+    arp("Steps", "steps", Int, 4.0, 64.0, 16.0);
+    arp("Swing", "swing", Int, 50.0, 75.0, 50.0);
+    arp("Human", "human", Int, 0.0, 100.0, 10.0);
+    arp("PulseOn", "pulse on", Bool, 0.0, 1.0, 1.0);
+    arp("PulseNotes", "pulse notes", Choice(PULSE_NOTES), 0.0, 0.0, 0.0);
+    arp("Beats", "beats", Int, 0.0, 16.0, 5.0);
+    arp("Turn", "turn", Int, 0.0, 15.0, 0.0);
+    arp("PulseLength", "pulse length", Int, 10.0, 400.0, 90.0);
+    arp("PulseLoudness", "pulse loud", Int, 1.0, 127.0, 104.0);
+    arp("PulseOctave", "pulse octave", Int, -2.0, 2.0, 0.0);
+    arp("RunOn", "run on", Bool, 0.0, 1.0, 1.0);
+    arp("Shape", "shape", Int, 1.0, SHAPES.len() as f32, 7.0);
+    arp("Density", "density", Int, 0.0, 100.0, 80.0);
+    arp("Shift", "shift", Int, -16.0, 16.0, 0.0);
+    arp("Octaves", "octaves", Int, 1.0, 3.0, 2.0);
+    arp("RunLength", "run length", Int, 10.0, 400.0, 55.0);
+    arp("RunLoudness", "run loud", Int, 1.0, 127.0, 78.0);
+    arp("RunOctave", "run octave", Int, -2.0, 2.0, 0.0);
+    arp("Extra", "extra notes", Int, 0.0, 100.0, 20.0);
+    arp("Repeats", "repeats", Int, 0.0, 100.0, 0.0);
+    arp("Leaps", "leaps", Int, 0.0, 100.0, 5.0);
+    arp("OnlyRun", "colour run only", Bool, 0.0, 1.0, 1.0);
+    arp("Dice", "dice", Int, 0.0, 999.0, 1.0);
+    let mut chords = |id: &str, name: &str, kind: Kind, min: f32, max: f32, default: f32| {
+        v.push(param(&format!("chords{id}"), &format!("Chords {name}"), "Chords", kind, (min, max), default, Arp));
+    };
+    chords("On", "on", Bool, 0.0, 1.0, 0.0);
+    chords("Part", "part", Choice(CHORD_PARTS), 0.0, 0.0, 0.0);
+    chords("Key", "key", Choice(CHORD_KEYS), 0.0, 0.0, 0.0);
+    chords("Smooth", "smooth joins", Bool, 0.0, 1.0, 1.0);
+    chords("Strum", "strum", Int, 0.0, 100.0, 10.0);
+    chords("Spread", "spread", Int, 1.0, 3.0, 1.0);
+    chords("Loudness", "loudness", Int, 1.0, 127.0, 90.0);
+    chords("Human", "human", Int, 0.0, 100.0, 10.0);
+    chords("Octave", "octave", Int, -2.0, 2.0, 0.0);
+    chords("Bass", "lowest note", Choice(CHORD_BASS), 0.0, 0.0, 0.0);
+    chords("Keys", "keys play them", Bool, 0.0, 1.0, 0.0);
     debug_assert_eq!(v.len(), index::COUNT);
     v
 }
@@ -252,7 +358,8 @@ impl Param {
             return self.default;
         }
         let v = value.clamp(self.min, self.max);
-        if self.kind == Kind::Float { v } else { v.round() }
+        // Adding zero turns -0 into 0, which would show its sign.
+        (if self.kind == Kind::Float { v } else { v.round() }) + 0.0
     }
 
     pub fn normalize(&self, value: f32) -> f32 {
@@ -279,6 +386,7 @@ impl Param {
                 v => format!("{v:+} cent"),
             },
             (Kind::Float, _) => format!("{:.0}", value * 100.0),
+            (_, Target::Arp) if self.min < 0.0 && value > 0.0 => format!("{value:+.0}"),
             (_, Target::Voice(_, 7)) => if value == 0.0 { "0".into() } else { format!("{value:+.0}") },
             _ => format!("{value:.0}"),
         }

@@ -100,7 +100,7 @@ fn parameters_are_sound() {
         }
     }
     let p = &params()[index::operator(3, index::op::FINE)];
-    assert_eq!((p.id.as_str(), index::MPE_BEND), ("op3frequencyFine", index::COUNT - 1));
+    assert_eq!((p.id.as_str(), index::MPE_BEND), ("op3frequencyFine", index::ARP - 1));
     assert_eq!(params()[index::ENGINE].id, "engineType");
     assert_eq!(params()[index::modulation(3, 3)].id, "modAftertouchEgBias");
 }
@@ -242,4 +242,184 @@ fn fingerprint_changes_only_with_the_state() {
     let quiet = shared.fingerprint();
     (0..50).for_each(|_| core.process(&mut buf, &[]));
     assert_eq!(quiet, shared.fingerprint());
+}
+
+#[test]
+fn the_arp_plays_through_the_whole_machine() {
+    use dexide_core::params::index::{ARP, arp};
+    let shared = Shared::new();
+    let mut core = AudioCore::new(shared.clone(), 48000.0);
+    let mut out = [0f32; 256];
+    shared.set(ARP + arp::ON, 1.0);
+    shared.set(ARP + arp::HOLD, 1.0);
+    let keys: [[u8; 3]; 4] = [[0x90, 57, 100], [0x90, 60, 100], [0x90, 64, 100], [0x90, 67, 100]];
+    let events: Vec<Event> = keys.iter().map(|k| Event { at: 0, data: k }).collect();
+    let (mut steps, mut loudest) = (Vec::new(), 0f32);
+    for i in 0..400 {
+        let calls = memory_calls(|| core.process(&mut out, if i == 0 { &events } else { &[] }));
+        assert_eq!(calls, 0, "no memory requests with the arp on, buffer {i}");
+        loudest = out.iter().fold(loudest, |m, s| m.max(s.abs()));
+        let step = shared.meters.arp_step.load(Relaxed);
+        if steps.last() != Some(&step) {
+            steps.push(step);
+        }
+    }
+    assert!(loudest > 0.01);
+    steps.retain(|s| *s != usize::MAX);
+    assert!(steps.len() > 16 && steps.windows(2).all(|w| w[1] == (w[0] + 1) % 16), "{steps:?}");
+    assert_eq!(dexide_core::arp::chord(&shared).notes(), [57, 60, 64, 67]);
+
+    // The keys come up and the chord plays on. "Let go" ends it and the sound dies away.
+    [57, 60, 64, 67].iter().for_each(|n| shared.midi([0x80, *n, 0]));
+    core.process(&mut out, &[]);
+    assert!(core.arp_is_playing());
+    shared.push(Command::LetGo);
+    (0..4000).for_each(|_| core.process(&mut out, &[]));
+    assert!(!core.arp_is_playing() && core.synth.active_voices() == 0);
+
+    // The computer keyboard and MIDI ports come by another road.
+    shared.midi([0x90, 60, 100]);
+    core.process(&mut out, &[]);
+    assert!(core.arp_is_playing());
+    shared.set(ARP + arp::ON, 0.0);
+    core.process(&mut out, &[]);
+    assert!(!core.arp_is_playing() && core.synth.active_voices() > 0, "the key sounds as it is");
+    shared.midi([0x80, 60, 0]);
+    (0..4000).for_each(|_| core.process(&mut out, &[]));
+    assert_eq!(core.synth.active_voices(), 0);
+
+    // The sound card goes away in the middle of a chord, and one key comes up before it is back.
+    for on in [1.0, 0.0] {
+        shared.set(ARP + arp::ON, on);
+        shared.set(ARP + arp::HOLD, 0.0);
+        [60, 64, 67].iter().for_each(|n| shared.midi([0x90, *n, 100]));
+        core.process(&mut out, &[]);
+        shared.midi([0x80, 64, 0]);
+        core = AudioCore::again(shared.clone(), 44100.0);
+        (0..8).for_each(|_| core.process(&mut out, &[]));
+        assert_eq!(core.arp_is_playing(), on > 0.5);
+        if on > 0.5 {
+            assert_eq!(dexide_core::arp::chord(&shared).notes(), [60, 67]);
+        }
+        [60, 67].iter().for_each(|n| shared.midi([0x80, *n, 0]));
+        (0..4000).for_each(|_| core.process(&mut out, &[]));
+        assert_eq!(core.synth.active_voices(), 0, "nothing hangs");
+    }
+
+    // Lights set by hand belong to the project, and a new rhythm clears them.
+    shared.arp_flips.store(0b101, Relaxed);
+    let other = Shared::new();
+    other.load_state(&shared.save_state()).unwrap();
+    assert_eq!(other.arp_flips.load(Relaxed), 0b101);
+    other.set(ARP + arp::BEATS, 7.0);
+    assert_eq!(other.arp_flips.load(Relaxed), 0);
+}
+
+#[test]
+fn the_chords_play_through_the_whole_machine() {
+    use dexide_core::{
+        Transport,
+        engine::chords::{Pad, Song},
+        params::index::{ARP, CHORDS, arp, chords},
+    };
+    let shared = Shared::new();
+    let mut core = AudioCore::new(shared.clone(), 48000.0);
+    let mut out = [0f32; 480];
+    let place = |s: &Shared| s.meters.chord_place.load(Relaxed);
+    shared.set(CHORDS + chords::ON, 1.0);
+    core.process(&mut out, &[]);
+    assert_eq!((place(&shared), core.synth.active_voices()), (usize::MAX, 0), "it waits for Play");
+
+    // Two bars at 120 are 4 seconds.
+    shared.playing.store(true, Relaxed);
+    let (mut pads, mut loudest) = (Vec::new(), 0f32);
+    for i in 0..400 {
+        let calls = memory_calls(|| core.process(&mut out, &[]));
+        assert_eq!(calls, 0, "no memory requests, buffer {i}");
+        loudest = out.iter().fold(loudest, |m, s| m.max(s.abs()));
+        let pad = shared.meters.chord_pad.load(Relaxed);
+        if pads.last() != Some(&pad) {
+            pads.push(pad);
+        }
+    }
+    assert!(loudest > 0.01);
+    assert_eq!(pads, [0, 4], "C, then G");
+    assert!((31 * 256..=32 * 256).contains(&place(&shared)), "{}", place(&shared));
+
+    // With the arp on, it takes the chords, and a key plays a tune on top.
+    shared.set(ARP + arp::ON, 1.0);
+    shared.set(ARP + arp::HOLD, 1.0);
+    core.process(&mut out, &[]);
+    shared.midi([0x90, 84, 100]);
+    for i in 0..190 {
+        let calls = memory_calls(|| core.process(&mut out, &[]));
+        assert_eq!(calls, 0, "no memory requests with the arp on, buffer {i}");
+    }
+    let held = |s: &Shared| dexide_core::arp::chord(s).notes().iter().map(|n| n % 12).collect::<Vec<_>>();
+    assert_eq!(held(&shared), [9, 0, 4, 9], "A minor, and not the key");
+    assert_ne!(shared.meters.arp_step.load(Relaxed), usize::MAX);
+    assert_eq!(shared.meters.keys[2].load(Relaxed), 1 << (84 - 64), "only the key counts as a key");
+
+    // The sound card goes away and comes back: the line goes on where it was.
+    let before = place(&shared);
+    core = AudioCore::again(shared.clone(), 48000.0);
+    core.process(&mut out, &[]);
+    assert!(place(&shared).abs_diff(before) < 256, "{before} {}", place(&shared));
+    shared.midi([0x80, 84, 0]);
+
+    // Stop: all of it ends, even with an arp that keeps playing by hand.
+    shared.playing.store(false, Relaxed);
+    (0..2000).for_each(|_| core.process(&mut out, &[]));
+    assert!(!core.arp_is_playing());
+    assert_eq!(core.synth.active_voices(), 0, "nothing hangs");
+
+    // A pad sounds even when the line is off.
+    shared.set(ARP + arp::ON, 0.0);
+    shared.set(CHORDS + chords::ON, 0.0);
+    shared.push(Command::Pad(3, true));
+    (0..10).for_each(|_| core.process(&mut out, &[]));
+    assert_eq!(core.synth.active_voices(), 4);
+    shared.push(Command::Pad(3, false));
+    (0..2000).for_each(|_| core.process(&mut out, &[]));
+    assert!(core.synth.active_voices() == 0 && !core.is_awake());
+
+    // In a music program the song says when, and the arp keeps to its bars.
+    shared.set(ARP + arp::ON, 1.0);
+    shared.set(CHORDS + chords::ON, 1.0);
+    core.process_in_song(&mut out, &[], &Transport { tempo: Some(100.0), beat: Some(5.0) });
+    assert_eq!(shared.meters.chord_pad.load(Relaxed), 4, "bar 2 has G");
+    assert_eq!(shared.meters.arp_step.load(Relaxed), 4);
+    core.process_in_song(&mut out, &[], &Transport { tempo: Some(100.0), beat: None });
+    assert_eq!(place(&shared), usize::MAX);
+    assert!(core.is_awake(), "it listens for the song to start");
+
+    // The song is saved with the project.
+    let mut song = Song::from_set(12);
+    song.pads[2] = Pad { turn: 2, ..Pad::from_notes(&[50, 57, 65], 7) };
+    song.parts[0].remove(1);
+    song.parts[5].bars = 2;
+    song.parts[5].append(12, 7);
+    shared.set_song(&song);
+    let other = Shared::new();
+    other.load_state(&shared.save_state()).unwrap();
+    assert_eq!(other.song(), song);
+    // A part that was made shorter keeps what lies beyond its end.
+    song.parts[0].bars = 2;
+    shared.set_song(&song);
+    other.load_state(&shared.save_state()).unwrap();
+    assert_eq!(other.song(), song);
+    // Projects from before there were chords get the first set.
+    let old = br#"{"version":1,"params":{}}"#;
+    other.load_state(old).unwrap();
+    assert_eq!(other.song(), Song::default());
+}
+
+#[test]
+fn zero_has_no_sign() {
+    for p in params().iter().filter(|p| p.min < 0.0) {
+        for v in [-0.0, -0.3] {
+            let shown = p.show(p.snap(v));
+            assert!(!shown.starts_with("-0") || p.kind == Kind::Float, "{}: {shown}", p.name);
+        }
+    }
 }

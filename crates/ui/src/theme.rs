@@ -34,9 +34,12 @@ pub fn install_fonts(ctx: &egui::Context) {
     };
     add("regular", include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf"));
     add("bold", include_bytes!("../../../assets/fonts/AtkinsonHyperlegibleNext-Bold.ttf"));
-    f.families.insert(FontFamily::Proportional, vec!["regular".into()]);
-    f.families.insert(FontFamily::Monospace, vec!["regular".into()]);
-    f.families.insert(bold_family(), vec!["bold".into()]);
+    // The flat and the sharp sign, which the typeface does not have.
+    add("signs", include_bytes!("../../../assets/fonts/DexideSigns-Regular.ttf"));
+    add("bold signs", include_bytes!("../../../assets/fonts/DexideSigns-Bold.ttf"));
+    f.families.insert(FontFamily::Proportional, vec!["regular".into(), "signs".into()]);
+    f.families.insert(FontFamily::Monospace, vec!["regular".into(), "signs".into()]);
+    f.families.insert(bold_family(), vec!["bold".into(), "bold signs".into()]);
     ctx.set_fonts(f);
 }
 

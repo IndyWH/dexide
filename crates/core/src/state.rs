@@ -2,7 +2,11 @@
 
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::atomic::Ordering::*};
 
-use dexide_engine::{Cartridge, Program, program::SYSEX_SIZE};
+use dexide_engine::{
+    Cartridge, Program,
+    chords::{Pad, Part, Song, sets::SETS, song::PADS, theory::{KINDS, find_kind}},
+    program::SYSEX_SIZE,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -37,6 +41,82 @@ struct State {
     /// Controller number to parameter id.
     #[serde(default)]
     controllers: BTreeMap<u8, String>,
+    #[serde(default)]
+    arp_flips: u16,
+    #[serde(default)]
+    chords: Option<SongState>,
+}
+
+/// The chords and the lines of the chord sequencer.
+#[derive(Serialize, Deserialize)]
+struct SongState {
+    set: String,
+    minor: bool,
+    pads: Vec<PadState>,
+    parts: Vec<PartState>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PadState {
+    root: u8,
+    kind: String,
+    #[serde(default)]
+    turn: u8,
+    /// Notes the user played in, less the key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    own: Vec<i8>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PartState {
+    bars: u8,
+    /// Start and length in sixteenths, and the pad.
+    blocks: Vec<[u8; 3]>,
+}
+
+impl SongState {
+    fn new(song: &Song) -> Self {
+        Self {
+            set: SETS[song.set as usize % SETS.len()].name.into(),
+            minor: song.minor,
+            pads: song
+                .pads
+                .iter()
+                .map(|p| PadState {
+                    root: p.root,
+                    kind: KINDS[p.kind as usize % KINDS.len()].code.into(),
+                    turn: p.turn,
+                    own: p.own[..p.own_len as usize].to_vec(),
+                })
+                .collect(),
+            parts: song
+                .parts
+                .iter()
+                .map(|p| PartState { bars: p.bars, blocks: p.blocks().iter().map(|b| [b.start, b.len, b.pad]).collect() })
+                .collect(),
+        }
+    }
+
+    /// Whatever cannot be right is left out.
+    fn song(&self) -> Song {
+        let set = SETS.iter().position(|s| s.name == self.set).unwrap_or(0);
+        let mut song = Song { minor: self.minor, ..Song::from_set(set) };
+        for (pad, p) in song.pads.iter_mut().zip(&self.pads) {
+            *pad = Pad { turn: p.turn % 4, ..Pad::new(p.root % 12, find_kind(&p.kind).unwrap_or(0)) };
+            pad.own_len = p.own.len().min(pad.own.len()) as u8;
+            pad.own.iter_mut().zip(&p.own).for_each(|(a, b)| *a = *b);
+        }
+        for (part, p) in song.parts.iter_mut().zip(&self.parts) {
+            *part = Part::default();
+            // Blocks can lie beyond the last bar, so they go in while there is room for all.
+            part.bars = 12;
+            for [start, len, pad] in &p.blocks {
+                part.put(*start, *len, pad % PADS as u8);
+            }
+            part.bars = p.bars.clamp(1, 12);
+        }
+        song
+    }
 }
 
 fn to_hex(data: &[u8]) -> String {
@@ -69,6 +149,8 @@ impl Shared {
             controllers: (0..128)
                 .filter_map(|cc| self.mapped_param(cc).map(|p| (cc, params()[p].id.clone())))
                 .collect(),
+            arp_flips: self.arp_flips.load(Relaxed),
+            chords: Some(SongState::new(&self.song())),
         };
         serde_json::to_vec(&state).unwrap_or_default()
     }
@@ -94,6 +176,8 @@ impl Shared {
         if let Some(voice) = from_hex(&state.voice).and_then(|v| v.try_into().ok()) {
             self.store_program(&Program(voice));
         }
+        self.arp_flips.store(state.arp_flips, Relaxed);
+        self.set_song(&state.chords.map_or_else(Song::default, |s| s.song()));
         self.program_loaded.store(true, Release);
         self.refresh_audio();
         self.rescan.store(true, Release);
@@ -111,8 +195,10 @@ impl Shared {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    /// Size of the desktop window, 1 being 1200 by 848.
+    /// Size of the desktop window, 1 being 1200 by 890.
     pub zoom: f32,
+    /// Sizes from before the window had tabs are left behind, as it was less tall then.
+    #[serde(rename = "plugin_size")]
     pub plugin_zoom: f32,
     pub normalize_velocity: bool,
     pub send_edits: bool,
@@ -132,7 +218,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             zoom: 1.0,
-            plugin_zoom: 1.0,
+            // A MacBook's screen is 900 high, and Logic puts a bar of its own above the window.
+            plugin_zoom: if cfg!(target_os = "macos") { 0.85 } else { 1.0 },
             normalize_velocity: false,
             send_edits: false,
             sysex_channel: 0,

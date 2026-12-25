@@ -17,14 +17,14 @@ use clack_extensions::{
 };
 use clack_plugin::{
     events::{
-        event_types::{MidiEvent, MidiSysExEvent, ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent},
+        event_types::{MidiEvent, MidiSysExEvent, ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent, TransportFlags},
         spaces::CoreEventSpace,
     },
     plugin::features::{INSTRUMENT, STEREO, SYNTHESIZER},
     prelude::*,
 };
 use dexide_core::{
-    AudioCore, HostEvent, Shared as State,
+    AudioCore, HostEvent, Shared as State, Transport,
     engine::{Event as SynthEvent, MAX_VOICES},
     params::{Kind, params},
 };
@@ -146,7 +146,7 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
         })
     }
 
-    fn process(&mut self, _process: Process, mut audio: Audio, events: Events) -> Result<ProcessStatus, PluginError> {
+    fn process(&mut self, process: Process, mut audio: Audio, events: Events) -> Result<ProcessStatus, PluginError> {
         take_params(&self.shared.state, events.input);
 
         // Short messages come by value, so they are laid out in `midi` first and pointed to after.
@@ -183,7 +183,7 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
         // The DX7 is a mono synth: every channel gets the same.
         let mut rest = channels.iter_mut();
         if let Some(first) = rest.next() {
-            self.core.process(first, &list[..n]);
+            self.core.process_in_song(first, &list[..n], &transport(&process));
             for other in rest {
                 other.copy_from_slice(first);
             }
@@ -199,7 +199,7 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
             self.shared.host.request_callback();
         }
         // Always awake: with a held note or a long release, silence is not the end.
-        Ok(if self.core.synth.active_voices() > 0 || self.core.synth.vu > 0.0 {
+        Ok(if self.core.is_awake() || self.core.synth.active_voices() > 0 || self.core.synth.vu > 0.0 {
             ProcessStatus::Continue
         } else {
             ProcessStatus::Sleep
@@ -207,7 +207,18 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
     }
 
     fn reset(&mut self) {
-        self.core.synth.panic();
+        self.core.reset();
+    }
+}
+
+/// The song's tempo and position, as far as the host gives them.
+fn transport(process: &Process) -> Transport {
+    let Some(t) = process.transport else { return Transport::default() };
+    let has = |f| t.flags.contains(f);
+    Transport {
+        tempo: has(TransportFlags::HAS_TEMPO).then_some(t.tempo),
+        beat: (has(TransportFlags::HAS_BEATS_TIMELINE) && has(TransportFlags::IS_PLAYING))
+            .then(|| t.song_pos_beats.to_float()),
     }
 }
 

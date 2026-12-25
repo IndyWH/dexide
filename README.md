@@ -9,6 +9,8 @@ which models the Yamaha DX7 of 1983.
 - **Light.** 16 held notes take under 2% of one processor core. Nine copies in one song take 7 MB of memory.
 - **A panel you can read.** Orange operators are the ones you hear. Teal operators shape them. You see all
   six and edit one at a time.
+- **An arp built in.** Hold a chord and Dexide plays it for you, in time with your song.
+- **A chord sequencer built in.** Pick chords, line them up, and Dexide plays them. It can feed the arp.
 - **1,056 sounds included**, and it opens the `.syx` banks that DX7 players have shared for 40 years.
 - **Free and open**, for Linux, Windows and Mac.
 
@@ -27,7 +29,9 @@ It loads and saves the same `.syx` files as Dexed and the DX7, and it comes with
 |---|---|
 | Linux desktop app | Works on Ubuntu 26.10 with a real sound card |
 | CLAP and VST3 on Linux | Pass clap-validator and pluginval at its highest level (10), and the VST3 plays in Carla |
-| Mac app and Audio Unit | Build on a Mac at GitHub, and the Audio Unit passes Apple's own test (auval). Nobody has played it in Logic yet |
+| Mac app and Audio Unit | Version 0.1.2: both work on a MacBook Air M1, the Audio Unit in Logic. It passes Apple's own test (auval). The Intel half is built but not tried |
+| The chords | Every set played and each chord checked by its sound. New in 0.2.0 |
+| The arp | Tested note by note and to the sample, and in a pretend song. The formulas are tested for what the table says. New in 0.2.0 |
 | A real MIDI keyboard | Not tried yet |
 | Sending sounds to a real DX7 | Not tried yet |
 | Windows app and plugins | Build on Windows at GitHub, and the VST3 passes pluginval's non-window tests there. The windows were checked in Wine, a Windows emulator. Nobody has played it on a Windows PC yet |
@@ -93,6 +97,72 @@ repository and run `./scripts/install-mac.sh`
 
 Orange operators are the ones you hear. Teal operators shape the sound of another operator.
 
+## The arp
+
+![The Arp tab](docs/arp.png)
+
+The arp has a tab of its own. The red light on the tab switches it on. Hold a chord and it plays the notes
+one after the other.
+
+- **Pulse** holds the beat. **Beats** spreads its notes as evenly as they will go over 16 steps. A click on a
+  numbered light adds a beat or takes it away.
+- **Run** plays the chord notes that Pulse leaves free, in the gaps. **Shape** is the way it goes: 48 shapes,
+  such as Climbing threes, Bouncing ball and Five against four. The last 16 are formulas (see below). **Density** fills more or fewer gaps. **Shift**
+  slides the rhythm and leaves the order of the notes alone.
+- **Colour** adds notes from outside the chord, quick repeats and octave leaps. Turn **Extra notes** up over a
+  C chord and D, F, A and B come in. The window shows them in cream. **Roll again** gives new ones.
+- **Time** sets the length of a step, the swing and how loosely it plays. In a music program the arp follows
+  the song's tempo and bars. In the desktop app the tempo is at the top right.
+
+Strong beats are played louder than weak ones. Extra notes come from the scale the chord belongs to, and never
+fall on a beat, so the chord stays clear.
+
+### The shapes that are formulas
+
+Melodies that are easy to sing have a few things in common. They move mostly by small steps. A leap is
+answered by steps the other way. A phrase comes back, a little changed. There is one high point. Each of
+these shapes gets one or more of those from a formula.
+
+| Shape | Formula | What you hear |
+|---|---|---|
+| Infinity | Per Nørgård's infinity series: a(2n) = -a(n), a(2n+1) = a(n) + 1 | Every other note, turned upside down, is the melody again |
+| Tune on a tune | The number of ones in n, in binary | The tune, then the same tune one note higher |
+| Beat tower | How often 2 divides n | The stronger the beat, the higher the note |
+| Stepping stones | The same count for Gray's code | Every move is one step, and it ends beside where it began |
+| Pink tune | Voss's dice for 1/f noise | Halfway between random and predictable, as many melodies are. Roll again gives another |
+| Leap and fill | n/4 + (-n mod 4) | One leap up, then steps back down |
+| Golden peak | Two parabolas that meet at 0.618 | One high point, at the golden section |
+| Fibonacci | F(n), wrapped round the chord | Each number is the last two added |
+| Widening steps | n(n+1)/2, wrapped round the chord | Each move is one longer than the last |
+| Fifth wave | sin 2t + sin 3t | The wave of a perfect fifth, slowed down to a melody |
+| Major wave | sin 4t + sin 5t + sin 6t | The wave of a major chord, slowed down to a melody |
+| Paper fold | The creases of the dragon curve | Small steps that slowly wander off |
+| Edge of chaos | x becomes 3.9 x (1 - x) | Jumps about, yet no chance is involved |
+| Night walk | A random walk with a pull to the middle | Wanders and comes home. Roll again gives another |
+| Halves of halves | n in binary, read backwards | Always the middle of the widest gap |
+| Mirror tune | A tune, backwards, mirrored, and both | Bach's four ways to use one tune |
+
+## The chords
+
+![The Chords tab](docs/chords.png)
+
+The Chords tab holds 16 chords and a line to put them on. In the desktop app, **Play** or the space bar starts
+the line. In a music program the line follows the song. The keys are free for a tune on top.
+
+- **Sets.** Click the name of the set to see all 26. Two are basic. Ten come from the pop charts of 1984 to
+  1987, and 14 from other styles, such as jazz, bossa nova, blues, disco and baroque. The names only hint at
+  the songs. Each set brings its own key, tempo and line.
+- **Which chord next?** The brighter a chord, the more naturally it follows the chosen one. Home, away and
+  tension say what a chord does in its key.
+- **The line.** Click chords to fill it. Click one on the line to mark it, then choose another chord or length.
+  Drag it to move it, or drag its right end to make it longer. There are eight parts, A to H. A music program
+  can switch between them.
+- **Smooth joins** moves each note as little as it can from one chord to the next, as a pianist would. Over
+  the 26 sets that cuts the movement of the upper notes by more than half.
+- **Use my keys** puts the chord you hold on your keyboard in place of the chosen one.
+- **Keys play chords** turns 16 keys, from middle C up, into the 16 chords.
+- With the **Arp** on as well, the chords go through the arp.
+
 Your banks are in `~/.local/share/Dexide/Banks` on Linux, `%APPDATA%\Dexide\Banks` on Windows and
 `~/Library/Application Support/Dexide/Banks` on a Mac.
 
@@ -147,7 +217,7 @@ test program.
 
 | Folder | What it does |
 |---|---|
-| `crates/engine` | The sound: operators, envelopes, LFO, voices, filter, tuning, sysex. No dependencies and no unsafe code |
+| `crates/engine` | The sound: operators, envelopes, LFO, voices, filter, tuning, sysex, the arp and the chords. No dependencies and no unsafe code |
 | `crates/core` | The parameters, banks, saved state, and the link between window and sound |
 | `crates/ui` | The window, used by both the app and the plugin |
 | `crates/app` | The desktop app: sound card and MIDI |

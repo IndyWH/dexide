@@ -111,5 +111,5 @@ jobs:
             echo "$version is already published"
           else
             gh release create "$version" dexide-linux-x86_64.zip dexide-windows-x86_64.zip dexide-mac.zip --prerelease --target "$GITHUB_SHA" --title "Dexide $version" \
-              --notes "New: a ready-made Mac version, and a window that uses far less processor when nothing is playing. Linux: unzip, then run ./scripts/install-linux.sh. Windows: unzip, then open Dexide.exe; How to install.txt covers the plugins. Mac: unzip in Downloads, then run bash ~/Downloads/Dexide/install.sh in Terminal."
+              --notes "New: an arp and a chord sequencer, each with its own tab. The chords come in 26 sets and can feed the arp. Linux: unzip, then run ./scripts/install-linux.sh. Windows: unzip, then open Dexide.exe; How to install.txt covers the plugins. Mac: unzip in Downloads, then run bash ~/Downloads/Dexide/install.sh in Terminal."
           fi

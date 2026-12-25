@@ -9,17 +9,19 @@ use dexide_core::{
 use egui::{Align2, Color32, Id, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 
 use crate::{
-    Gui, Overlay,
+    Gui, Overlay, Page,
     algorithm::{Layout, layout},
     theme::*,
     widgets::Cx,
 };
 
 pub const WIDTH: f32 = 1200.0;
-pub const HEIGHT: f32 = 848.0;
+pub const HEIGHT: f32 = 890.0;
+/// The height of the row of tabs. Everything below it was laid out without it.
+const TABS: f32 = 42.0;
 
-const EDGE: f32 = 18.0;
-const INNER: f32 = WIDTH - 2.0 * EDGE;
+pub(crate) const EDGE: f32 = 18.0;
+pub(crate) const INNER: f32 = WIDTH - 2.0 * EDGE;
 
 fn color(l: &Layout, op: usize) -> Color32 {
     if l.heard[op - 1] { HEARD } else { SHAPES }
@@ -29,14 +31,84 @@ impl Gui {
     pub(crate) fn panel(&mut self, cx: &mut Cx) {
         cx.c.p.rect_filled(cx.c.p.clip_rect(), 0.0, PANEL);
         self.header(cx);
-        let l = layout(self.shared.value(ix::ALGORITHM) as usize - 1);
-        self.algorithm(cx, l);
-        self.operator_cards(cx, l);
-        self.operator(cx, l);
-        self.lfo(cx);
-        self.pitch_envelope(cx);
-        self.sound(cx);
+        self.tabs(cx);
+        let top = cx.c.origin;
+        cx.c.origin.y += TABS * cx.c.s;
+        match self.page {
+            Page::Synth => {
+                let l = layout(self.shared.value(ix::ALGORITHM) as usize - 1);
+                self.algorithm(cx, l);
+                self.operator_cards(cx, l);
+                self.operator(cx, l);
+                self.lfo(cx);
+                self.pitch_envelope(cx);
+                self.sound(cx);
+            }
+            Page::Arp => self.arp(cx),
+            Page::Chords => self.chords(cx),
+        }
         self.bank(cx);
+        cx.c.origin = top;
+    }
+
+    /// The pages of the panel. The lamp on a tab is a button: it switches that part on and off.
+    fn tabs(&mut self, cx: &mut Cx) {
+        let c = cx.c.clone();
+        let mut x = EDGE;
+        for (page, name, switch, w) in [
+            (Page::Synth, "Synth", None, 88.0),
+            (Page::Arp, "Arp", Some(ix::ARP + ix::arp::ON), 104.0),
+            (Page::Chords, "Chords", Some(ix::CHORDS + ix::chords::ON), 130.0),
+        ] {
+            let here = self.page == page;
+            // The open tab reaches down to the plate below it.
+            let r = c.rect(x, 90.0, w, if here { 52.0 } else { 40.0 });
+            let sense = if cx.live { Sense::click() } else { Sense::hover() };
+            let resp = cx.ui.interact(r, Id::unique(("tab", name)), sense);
+            if resp.clicked() {
+                self.page = page;
+            }
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, here, name));
+            // The page that is open is the bright one.
+            let color = if here { SHAPES } else { PLATE };
+            c.membrane(r, color, !here && cx.live && resp.hovered(), !here && resp.is_pointer_button_down_on());
+            let ink = if here { DARK_INK } else { INK };
+            c.text(c.pos(x + 20.0, 110.0), Align2::LEFT_CENTER, 17.0, true, ink, name);
+            if let Some(i) = switch {
+                let at = c.pos(x + w - 25.0, 110.0);
+                let on = self.shared.is_on(i);
+                let hit = Rect::from_center_size(at, vec2(32.0, 32.0) * c.s);
+                let resp = cx.ui.interact(hit, Id::unique(("power", name)), sense);
+                if resp.clicked() {
+                    self.shared.set_once(i, if on { 0.0 } else { 1.0 });
+                    cx.touch(i);
+                }
+                let is = if name == "Chords" { "are" } else { "is" };
+                let label = format!("{name} {is} {}. Click to switch it {}.", if on { "on" } else { "off" }, if on { "off" } else { "on" });
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &label));
+                c.p.circle_filled(at, 14.0 * c.s, if cx.live && resp.hovered() { PLATE_EDGE } else { GROOVE });
+                if on {
+                    c.p.circle_filled(at, 11.0 * c.s, LED.gamma_multiply(0.25));
+                }
+                c.p.circle_filled(at, 7.0 * c.s, if on { LED } else { mix(GROOVE, LED, 0.25) });
+                resp.on_hover_text(label);
+            }
+            x += w + 7.0;
+        }
+
+        // The tempo: the music program's own if it gives one, else ours.
+        let theirs = self.shared.meters.tempo.load(Relaxed);
+        if theirs > 0 {
+            let text = format!("Tempo {} from your music program", theirs as f32 / 100.0);
+            c.text(c.pos(WIDTH - EDGE, 110.0), Align2::RIGHT_CENTER, 14.0, false, SOFT, text);
+        } else {
+            let r = c.rect(WIDTH - EDGE - 118.0, 95.0, 118.0, 30.0);
+            c.fill(r, 5.0, GROOVE);
+            cx.number(r, ix::ARP + ix::arp::TEMPO, "Tempo");
+            if self.standalone {
+                self.play_button(cx);
+            }
+        }
     }
 
     fn header(&mut self, cx: &mut Cx) {

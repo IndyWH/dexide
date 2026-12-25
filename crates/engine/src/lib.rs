@@ -7,6 +7,8 @@
 #![forbid(unsafe_code)]
 
 pub mod control;
+pub mod arp;
+pub mod chords;
 pub mod env;
 pub mod fm;
 pub mod fx;

@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 pub mod algorithm;
+mod arp;
+mod chords;
 mod keyboard;
 mod overlays;
 mod panel;
@@ -28,6 +30,14 @@ pub trait Extras {
     fn settings(&mut self, ui: &mut Ui, settings: &mut Settings) -> bool;
 }
 
+/// The tabs at the top.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Synth,
+    Arp,
+    Chords,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Overlay {
     None,
@@ -40,13 +50,14 @@ pub enum Overlay {
 pub struct Gui {
     pub shared: Arc<Shared>,
     pub settings: Settings,
-    /// The size of the panel now, 1 being 1200 by 848.
+    /// The size of the panel now, 1 being 1200 by 890.
     pub scale: f32,
     /// True in the desktop app, where the computer keyboard plays notes.
     standalone: bool,
     keyboard: keyboard::Keyboard,
     /// The operator being edited, 1 to 6.
     pub selected: usize,
+    pub page: Page,
     pub overlay: Overlay,
     touched: Option<(usize, f64)>,
     clipboard: Option<[f32; 21]>,
@@ -63,6 +74,7 @@ pub struct Gui {
     pub tab: &'static str,
     message: String,
     watch: Option<watch::Watch>,
+    chords: chords::View,
 }
 
 impl Gui {
@@ -75,6 +87,7 @@ impl Gui {
             standalone,
             keyboard: Default::default(),
             selected: 1,
+            page: Page::Synth,
             overlay: Overlay::None,
             touched: None,
             clipboard: None,
@@ -90,6 +103,7 @@ impl Gui {
             tab: "Playing",
             message: String::new(),
             watch: None,
+            chords: Default::default(),
         }
     }
 
@@ -147,6 +161,9 @@ impl Gui {
                 self.selected = i + 1;
             }
         }
+        if pressed(Key::Space) {
+            self.play_or_stop();
+        }
         if self.overlay == Overlay::None {
             if pressed(Key::ArrowLeft) {
                 self.step_sound(-1);
@@ -196,6 +213,10 @@ impl Gui {
             "save" => self.open_save(),
             "algorithms" => self.overlay = Overlay::Algorithms,
             "" => self.overlay = Overlay::None,
+            "arp" => self.page = Page::Arp,
+            "chords" => self.page = Page::Chords,
+            "chord sets" => (self.page, self.chords.sets_open) = (Page::Chords, true),
+            "synth" => self.page = Page::Synth,
             tab => {
                 self.overlay = Overlay::Settings;
                 let tabs = ["Playing", "Controllers", "Engine and size", "Tuning", "DX7 link", "Audio and MIDI", "About"];

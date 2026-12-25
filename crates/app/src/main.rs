@@ -100,7 +100,7 @@ impl Extras for Ports {
         ui.heading("Computer keyboard");
         ui.label("A S D F G H J K L play the white keys, W E T Y U O P the black ones.");
         ui.label("Z and X change the octave. C and V change how hard the keys are struck. Escape stops all sound.");
-        ui.label("1 to 6 pick an operator. The left and right arrows step through the sounds.");
+        ui.label("1 to 6 pick an operator. With the arp on, hold a chord and it plays the notes one by one. The space bar plays the line of chords. The left and right arrows step through the sounds.");
         ui.label(format!(
             "Now: the A key plays C{}, velocity {}.",
             settings.keyboard_octave, settings.keyboard_velocity
@@ -114,6 +114,8 @@ struct App {
     ports: Ports,
     /// A picture to take of the window, for checks without a person: file, page and frames to wait.
     shot: Option<(String, u32)>,
+    /// Whether the window was made to fit the screen.
+    fitted: bool,
     /// When the session was last written, and what was written.
     saved: (f64, Vec<u8>),
 }
@@ -121,6 +123,7 @@ struct App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.fit(&ctx);
         self.ports.midi.send();
         self.ports.audio.recover(&self.ports.shared, &self.gui.settings);
         self.drop_files(&ctx);
@@ -138,6 +141,21 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Makes the window smaller, once, if it is too tall for the screen.
+    fn fit(&mut self, ctx: &egui::Context) {
+        /// Room for a menu bar, a title bar and a dock or taskbar.
+        const AROUND: f32 = 100.0;
+        if self.fitted {
+            return;
+        }
+        let Some(screen) = ctx.input(|i| i.viewport().monitor_size).filter(|s| s.y > 300.0) else { return };
+        self.fitted = true;
+        let zoom = ((screen.y - AROUND) / HEIGHT).min(screen.x / WIDTH);
+        if zoom < self.gui.settings.zoom {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(WIDTH, HEIGHT) * zoom.max(0.5)));
+        }
+    }
+
     /// A .syx file dropped on the window is loaded; it stays where it is.
     fn drop_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -224,14 +242,14 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             Gui::setup(&cc.egui_ctx);
-            let audio = audio::Output::new(&shared, &settings);
+            let audio = audio::Output::new(&shared, &settings, &cc.egui_ctx);
             let midi = midi::Ports::new(&shared, &settings);
             let mut gui = Gui::new(shared.clone(), settings, true);
             let shot = shot.map(|(file, page)| {
                 gui.open(page.as_deref().unwrap_or(""));
                 (file, 25)
             });
-            Ok(Box::new(App { gui, ports: Ports { shared, audio, midi }, shot, saved: Default::default() }))
+            Ok(Box::new(App { gui, ports: Ports { shared, audio, midi }, fitted: shot.is_some(), shot, saved: Default::default() }))
         }),
     )
 }

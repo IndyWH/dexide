@@ -27,6 +27,19 @@ impl Cx<'_> {
         *self.touched = Some((i, self.ui.input(|i| i.time)));
     }
 
+    /// A small choice that belongs to no parameter.
+    pub fn pick(&mut self, r: Rect, key: impl std::hash::Hash + std::fmt::Debug, on: bool, label: &str, size: f32) -> bool {
+        let sense = if self.live { Sense::click() } else { Sense::hover() };
+        let resp = self.ui.interact(r, Id::unique(("pick", key)), sense);
+        let hover = self.live && resp.hovered();
+        if on || hover {
+            self.c.fill(r.shrink(2.0 * self.c.s), 4.0, if on { NEUTRAL } else { PLATE_EDGE });
+        }
+        self.c.text(r.center(), Align2::CENTER_CENTER, size, true, if on { DARK_INK } else { INK }, label);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, label));
+        resp.clicked()
+    }
+
     /// A flat button with a word on it.
     pub fn button(&mut self, r: Rect, label: &str, color: Color32, size: f32) -> Response {
         let sense = if self.live { Sense::click() } else { Sense::hover() };
@@ -222,6 +235,57 @@ impl Cx<'_> {
         if !resp.double_clicked() {
             self.common(resp, i);
         }
+    }
+
+    /// A row of choices with words on them. Each gets room for its own word.
+    pub fn words(&mut self, r: Rect, i: usize) {
+        let Kind::Choice(names) = params()[i].kind else { return };
+        let long: f32 = names.iter().map(|n| n.chars().count() as f32 + 2.4).sum();
+        self.c.fill(r, 5.0, GROOVE);
+        let mut x = r.left();
+        for (n, name) in names.iter().enumerate() {
+            let w = r.width() * (name.chars().count() as f32 + 2.4) / long;
+            let cell = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
+            x += w;
+            self.option(cell, i, n, name, NEUTRAL);
+        }
+    }
+
+    /// One of the values of a choice, as a button of its own.
+    pub fn option(&mut self, cell: Rect, i: usize, n: usize, name: &str, color: Color32) {
+        let sense = if self.live { Sense::click() } else { Sense::hover() };
+        let resp = self.ui.interact(cell, Id::unique(("choice", i, n)), sense);
+        let hover = self.live && resp.hovered();
+        if hover {
+            self.touch(i);
+        }
+        if resp.clicked() {
+            self.shared.set_once(i, n as f32);
+        }
+        let on = self.shared.value(i) as usize == n;
+        if on || hover {
+            self.c.fill(cell.shrink(2.0 * self.c.s), 4.0, if on { color } else { PLATE_EDGE });
+        }
+        let ink = if on { DARK_INK } else { INK };
+        self.c.text(cell.center(), Align2::CENTER_CENTER, 14.0, true, ink, name);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, name));
+    }
+
+    /// A sliding switch, 44 by 24.
+    pub fn slider_switch(&mut self, x: f32, y: f32, i: usize, color: Color32) {
+        let r = self.c.rect(x, y, 44.0, 24.0);
+        let resp = self.ui.interact(r.expand(4.0 * self.c.s), Id::unique(("slide", i)), self.sense());
+        self.common_menu_only(&resp, i);
+        let on = self.shared.is_on(i);
+        if resp.clicked() {
+            self.shared.set_once(i, if on { 0.0 } else { 1.0 });
+            self.touch(i);
+        }
+        self.c.fill(r, 12.0, if on { color } else { GROOVE });
+        let side = vec2(12.0 * self.c.s, 0.0);
+        let at = if on { r.right_center() - side } else { r.left_center() + side };
+        self.c.p.circle_filled(at, 8.5 * self.c.s, if on { DARK_INK } else { LINE });
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, &params()[i].name));
     }
 
     /// A row of choices; the chosen one is lit.
