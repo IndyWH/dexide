@@ -222,3 +222,24 @@ fn a_program_change_over_midi_shows_on_the_panel() {
     assert_eq!(shared.program(), want);
     assert!(shared.rescan.load(Relaxed));
 }
+
+#[test]
+fn fingerprint_changes_only_with_the_state() {
+    let shared = Shared::new();
+    let before = shared.fingerprint();
+    assert_eq!(before, shared.fingerprint());
+    let i = index::CUTOFF;
+    shared.set(i, 0.25);
+    let after = shared.fingerprint();
+    assert_ne!(before, after);
+    shared.select(5);
+    assert_ne!(after, shared.fingerprint());
+
+    // In silence the audio thread must leave it alone, or the window would redraw for nothing.
+    let mut core = AudioCore::new(shared.clone(), 48000.0);
+    let mut buf = [0f32; 256];
+    (0..50).for_each(|_| core.process(&mut buf, &[]));
+    let quiet = shared.fingerprint();
+    (0..50).for_each(|_| core.process(&mut buf, &[]));
+    assert_eq!(quiet, shared.fingerprint());
+}

@@ -7,6 +7,7 @@ mod keyboard;
 mod overlays;
 mod panel;
 pub mod theme;
+mod watch;
 mod widgets;
 
 use std::{
@@ -61,6 +62,7 @@ pub struct Gui {
     save_target: (String, Option<dexide_core::engine::Cartridge>),
     pub tab: &'static str,
     message: String,
+    watch: Option<watch::Watch>,
 }
 
 impl Gui {
@@ -87,6 +89,7 @@ impl Gui {
             save_target: Default::default(),
             tab: "Playing",
             message: String::new(),
+            watch: None,
         }
     }
 
@@ -101,10 +104,12 @@ impl Gui {
     pub fn show(&mut self, ui: &mut Ui, extras: Option<&mut dyn Extras>) {
         self.shared.empty_trash();
         let ctx = ui.ctx().clone();
+        self.watch.get_or_insert_with(|| watch::Watch::new(ctx.clone(), self.shared.clone()));
         // The meters and envelope lights move, so draw about 30 times a second while there is sound.
+        // In silence the watch wakes the window when something changes, and this is for the rest.
         let m = &self.shared.meters;
         let quiet = m.voices.load(Relaxed) == 0 && f32::from_bits(m.vu.load(Relaxed)) < 1e-3;
-        ctx.request_repaint_after(Duration::from_millis(if quiet { 100 } else { 33 }));
+        ctx.request_repaint_after(Duration::from_millis(if quiet { 1000 } else { 33 }));
         self.keys(&ctx);
 
         let area = ui.max_rect();

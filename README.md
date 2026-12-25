@@ -5,6 +5,13 @@ which models the Yamaha DX7 of 1983.
 
 ![The Dexide window](docs/dexide.png)
 
+- **The same sound.** 509,080,612 samples were compared with Dexed. Every one matched.
+- **Light.** 16 held notes take under 2% of one processor core. Nine copies in one song take 7 MB of memory.
+- **A panel you can read.** Orange operators are the ones you hear. Teal operators shape them. You see all
+  six and edit one at a time.
+- **1,056 sounds included**, and it opens the `.syx` banks that DX7 players have shared for 40 years.
+- **Free and open**, for Linux, Windows and Mac.
+
 It runs in three ways:
 
 - on its own, as a desktop app on Linux, Windows and macOS
@@ -20,10 +27,10 @@ It loads and saves the same `.syx` files as Dexed and the DX7, and it comes with
 |---|---|
 | Linux desktop app | Works on Ubuntu 26.10 with a real sound card |
 | CLAP and VST3 on Linux | Pass clap-validator and pluginval at its highest level (10), and the VST3 plays in Carla |
-| Mac app and Audio Unit | New. Nobody has played it in Logic yet |
+| Mac app and Audio Unit | Build on a Mac at GitHub, and the Audio Unit passes Apple's own test (auval). Nobody has played it in Logic yet |
 | A real MIDI keyboard | Not tried yet |
 | Sending sounds to a real DX7 | Not tried yet |
-| Windows app and plugins | New. They open, play and pass pluginval's non-window tests in Wine, a Windows emulator. Nobody has tried them on a real Windows PC yet |
+| Windows app and plugins | Build on Windows at GitHub, and the VST3 passes pluginval's non-window tests there. The windows were checked in Wine, a Windows emulator. Nobody has played it on a Windows PC yet |
 
 If you try one of these, please open an issue and say how it went.
 
@@ -59,10 +66,17 @@ To compile it yourself, install [Rust](https://rustup.rs) with the Visual Studio
 
 ## Install on a Mac
 
-1. Run `xcode-select --install`, and install [Rust](https://rustup.rs).
-2. Clone this repository and open a terminal in its folder.
-3. Run `./scripts/install-mac.sh`
-4. Start Logic. Dexide is under AU Instruments, in the group Dexide.
+1. Download `dexide-mac.zip` from the [Releases page](https://github.com/IndyWH/dexide/releases) and
+   unzip it in your Downloads folder.
+2. Open Terminal and run `bash ~/Downloads/Dexide/install.sh`
+3. Start Logic. Dexide is under AU Instruments, in the group Dexide.
+
+It runs on Apple and Intel Macs with macOS 11 or newer. Dexide is not signed with a paid Apple account,
+so macOS would block it. The script lifts that block for Dexide only, and copies the app and the plugins
+into your own folders.
+
+To compile it yourself, run `xcode-select --install`, install [Rust](https://rustup.rs), clone this
+repository and run `./scripts/install-mac.sh`
 
 ## Playing
 
@@ -108,6 +122,26 @@ Five things differ on purpose:
 
 Not carried over: projects saved by Dexed inside a music program do not open in Dexide, and Dexed's
 debug window is absent. Sounds and banks do carry over, as `.syx` files.
+
+## Speed and memory
+
+Both programs ran as CLAP plugins in the same test host and played the same 32 sounds with 16 notes held.
+The sound that came out was identical, so both did the same work.
+
+| | Dexed | Dexide |
+|---|---|---|
+| Processor while playing | 2.20% of one core | **1.89%** |
+| Memory, one copy | 8 MB | **5 MB** |
+| Memory, nine copies | 26 MB | **7 MB** |
+| Processor, window open and idle | 7.8% | 7.5% |
+| Memory, window open | **25 MB** | 104 MB |
+
+Dexide draws its window through the graphics card's software, which takes more memory. The test machine had
+no graphics card, so the two window rows are likely to be lower on an ordinary computer.
+
+Measured on 25 December 2026: Dexed commit 6b85c8e and Dexide 0.1.2, both release builds, on Linux with an
+Intel Xeon at 2.1 GHz, 48 kHz, 256-sample buffers, average of four runs. `tests/reference/` holds the
+test program.
 
 ## The code
 

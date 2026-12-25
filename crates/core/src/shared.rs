@@ -343,6 +343,18 @@ impl Shared {
         self.empty_trash();
     }
 
+    /// A number that changes when anything the window shows has changed. Cheap enough to ask often.
+    pub fn fingerprint(&self) -> u64 {
+        let m = &self.meters;
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut add = |v: u64| hash = (hash ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23);
+        self.values.iter().chain(&m.op).chain([&m.vu, &m.midi]).for_each(|v| add(v.load(Relaxed) as u64));
+        self.voice.iter().chain(&m.stage).chain([&m.pitch_stage]).for_each(|v| add(v.load(Relaxed) as u64));
+        self.cc_map.iter().for_each(|v| add(v.load(Relaxed) as u64));
+        [&self.slot, &self.learning, &m.voices].into_iter().for_each(|v| add(v.load(Relaxed) as u64));
+        hash
+    }
+
     /// Frees what the audio thread has handed back. Call from any thread but that one.
     pub fn empty_trash(&self) {
         while self.trash.pop().is_some() {}

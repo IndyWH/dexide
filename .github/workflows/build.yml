@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push stops the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux:
     runs-on: ubuntu-24.04
@@ -36,9 +41,19 @@ jobs:
       - run: rustup update stable && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
-      - run: ./scripts/install-mac.sh
+      - run: ./scripts/install-mac.sh --package
+      - name: Install from the package, as a user would
+        run: |
+          ditto -x -k dexide-mac.zip "$RUNNER_TEMP/try"
+          bash "$RUNNER_TEMP/try/Dexide/install.sh"
+          lipo -archs ~/Library/Audio/Plug-Ins/Components/Dexide.component/Contents/MacOS/Dexide
+          codesign --verify --deep --strict ~/Library/Audio/Plug-Ins/Components/Dexide.component ~/Applications/Dexide.app
       - name: Apple's own test of the Audio Unit
         run: auval -v aumu Dxid Indy
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: dexide-mac.zip
 
   windows:
     runs-on: windows-latest
@@ -74,10 +89,11 @@ jobs:
           name: windows
           path: dexide-windows-x86_64.zip
 
-  # Publishes a release when the version in Cargo.toml has none yet.
+  # Publishes a test version when the version in Cargo.toml has no release yet. After trying it, make it
+  # the official one with: gh release edit v0.0.0 --prerelease=false --latest
   release:
     if: github.event_name == 'push'
-    needs: [linux, windows]
+    needs: [linux, windows, mac]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -94,6 +110,6 @@ jobs:
           if gh release view "$version" >/dev/null 2>&1; then
             echo "$version is already published"
           else
-            gh release create "$version" dexide-linux-x86_64.zip dexide-windows-x86_64.zip --target "$GITHUB_SHA" --title "Dexide $version" \
-              --notes "Linux: unzip, then run ./scripts/install-linux.sh. Windows: unzip, then open Dexide.exe; How to install.txt covers the plugins. Mac: build it from the source with ./scripts/install-mac.sh."
+            gh release create "$version" dexide-linux-x86_64.zip dexide-windows-x86_64.zip dexide-mac.zip --prerelease --target "$GITHUB_SHA" --title "Dexide $version" \
+              --notes "New: a ready-made Mac version, and a window that uses far less processor when nothing is playing. Linux: unzip, then run ./scripts/install-linux.sh. Windows: unzip, then open Dexide.exe; How to install.txt covers the plugins. Mac: unzip in Downloads, then run bash ~/Downloads/Dexide/install.sh in Terminal."
           fi

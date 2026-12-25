@@ -1,18 +1,31 @@
 #!/usr/bin/env bash
 # Builds Dexide on a Mac and installs it for this user: the app, and the plugin as Audio Unit
 # (for Logic), VST3 and CLAP.
+# With --package it installs nothing and makes dexide-mac.zip instead, for Apple and Intel Macs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 xcode-select -p >/dev/null 2>&1 || { echo "First run: xcode-select --install"; exit 1; }
 command -v cargo >/dev/null || { echo "Rust is missing. Get it from https://rustup.rs and run this again."; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=11.0
-cargo build --release -p dexide-app -p dexide-plugin
+out=target/mac
+rm -rf "$out"
+mkdir -p "$out/bin"
+if [[ "${1:-}" == "--package" ]]; then
+    for t in aarch64-apple-darwin x86_64-apple-darwin; do
+        rustup target add $t
+        cargo build --release --locked --target $t -p dexide-app -p dexide-plugin
+    done
+    for f in dexide libdexide.dylib; do
+        lipo -create target/{aarch64,x86_64}-apple-darwin/release/$f -output "$out/bin/$f"
+    done
+else
+    cargo build --release --locked -p dexide-app -p dexide-plugin
+    cp target/release/dexide target/release/libdexide.dylib "$out/bin/"
+fi
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 IFS=. read -r major minor patch <<<"$version"
-out=target/mac
-rm -rf "$out"
 mkdir -p "$out/icon.iconset"
 for s in 16 32 128 256 512; do
     sips -z $s $s assets/icon/dexide.png --out "$out/icon.iconset/icon_${s}x${s}.png" >/dev/null
@@ -63,20 +76,20 @@ audio_unit="<key>AudioComponents</key><array><dict>
     </dict></array>"
 
 id=io.github.indywh.dexide
-plugin=target/release/libdexide.dylib
-bundle "$out/Dexide.app" target/release/dexide APPL $id
-bundle "$out/Dexide.component" $plugin BNDL $id.component "$audio_unit"
-bundle "$out/Dexide.vst3" $plugin BNDL $id.vst3
-bundle "$out/Dexide.clap" $plugin BNDL $id.clap
+plugin=$out/bin/libdexide.dylib
+pack=$out/Dexide
+bundle "$pack/Dexide.app" "$out/bin/dexide" APPL $id
+bundle "$pack/Dexide.component" "$plugin" BNDL $id.component "$audio_unit"
+bundle "$pack/Dexide.vst3" "$plugin" BNDL $id.vst3
+bundle "$pack/Dexide.clap" "$plugin" BNDL $id.clap
 
-plugins="$HOME/Library/Audio/Plug-Ins"
-mkdir -p "$HOME/Applications" "$plugins/Components" "$plugins/VST3" "$plugins/CLAP"
-put() { rm -rf "${2:?}/$(basename "$1")"; cp -R "$1" "$2/"; }
-put "$out/Dexide.app" "$HOME/Applications"
-put "$out/Dexide.component" "$plugins/Components"
-put "$out/Dexide.vst3" "$plugins/VST3"
-put "$out/Dexide.clap" "$plugins/CLAP"
-killall -9 AudioComponentRegistrar 2>/dev/null || true
-
-echo "Dexide is installed. The app is in the Applications folder of your home folder."
-echo "To have Apple's own test check the Audio Unit, run: auval -v aumu Dxid Indy"
+cp scripts/mac-install.sh "$pack/install.sh"
+if [[ "${1:-}" == "--package" ]]; then
+    cp docs/mac.txt "$pack/How to install.txt"
+    cp -R LICENSE LICENSES README.md "$pack/"
+    rm -f dexide-mac.zip
+    ditto -c -k --keepParent "$pack" dexide-mac.zip
+    echo "Made dexide-mac.zip"
+else
+    bash "$pack/install.sh"
+fi

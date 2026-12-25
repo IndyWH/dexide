@@ -27,3 +27,15 @@ One command on each line.
 
 Our program copies Dexed's flipped loud peaks so the two can be compared. Add `fixed` as a last
 argument to hear it without them.
+
+## Speed and memory
+
+`bench.c` loads a CLAP plugin on Linux and measures it.
+
+1. Build Dexed for release: `cmake -G Ninja -DCMAKE_BUILD_TYPE=Release DEXED` then `ninja Dexed_CLAP`
+2. Build the test program with the [CLAP headers](https://github.com/free-audio/clap):
+   `gcc -O2 bench.c -I CLAP/include -o bench -ldl -lX11 -lm -lpthread`
+3. Run it on each plugin: `./bench /full/path/Dexed.clap cpu`
+
+`cpu` prints the processor time, and a number for each sound that is the same when the samples are the same.
+`mem` prints the memory of one copy and of nine. `gui` opens the window and measures it.
