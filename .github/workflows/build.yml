@@ -1,0 +1,65 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libasound2-dev
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p dexide-app -p dexide-plugin
+      - name: Pack the ready-made programs with the source
+        run: |
+          mkdir -p out/dexide/prebuilt/linux-x86_64
+          git archive HEAD | tar x -C out/dexide
+          cp target/release/dexide target/release/libdexide.so out/dexide/prebuilt/linux-x86_64/
+          cd out && zip -qry ../dexide-linux-x86_64.zip dexide
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dexide-linux-x86_64.zip
+
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: ./scripts/install-mac.sh
+      - name: Apple's own test of the Audio Unit
+        run: auval -v aumu Dxid Indy
+
+  # Publishes a release when the version in Cargo.toml has none yet.
+  release:
+    if: github.event_name == 'push'
+    needs: linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+      - run: |
+          version=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if gh release view "$version" >/dev/null 2>&1; then
+            echo "$version is already published"
+          else
+            gh release create "$version" dexide-linux-x86_64.zip --target "$GITHUB_SHA" --title "Dexide $version" \
+              --notes "Ready-made for Linux: unzip, then run ./scripts/install-linux.sh. On a Mac, build it from the source with ./scripts/install-mac.sh."
+          fi

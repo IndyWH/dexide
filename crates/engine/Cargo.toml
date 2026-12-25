@@ -1,0 +1,7 @@
+[package]
+name = "dexide-engine"
+description = "The Dexide sound engine: a Rust port of the Dexed / msfa DX7 engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
