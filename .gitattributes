@@ -3,5 +3,6 @@
 *.syx binary
 *.rgba binary
 *.png binary
+*.mp4 binary
 *.ico binary
 *.ttf binary

@@ -23,6 +23,14 @@ It runs in three ways:
 It loads and saves the same `.syx` files as Dexed and the DX7, and it comes with the 33 banks
 (1,056 sounds) that Dexed carries.
 
+## Hear it
+
+[![Play the clip](docs/clip.png)](docs/dexide-clip.mp4)
+
+Click the picture for a 38-second clip with sound. The chords play Pachelbel's Canon, then the arp joins in, then
+the tune. The sound is E.PIANO 11, one of the built-in sounds, with no effects added. The mouse and the notes
+follow a script.
+
 ## What has been tested
 
 | | |
