@@ -6,7 +6,7 @@ which models the Yamaha DX7 of 1983.
 ![The Dexide window](docs/dexide.png)
 
 - **The same sound.** 509,080,612 samples were compared with Dexed. Every one matched.
-- **Light.** 16 held notes take under 2% of one processor core. Nine copies in one song take 7 MB of memory.
+- **Light.** 16 held notes take under 2% of one processor core. Nine copies in one song take 6 MB of memory.
 - **A panel you can read.** Orange operators are the ones you hear. Teal operators shape them. You see all
   six and edit one at a time.
 - **An arp built in.** Hold a chord and Dexide plays it for you, in time with your song.
@@ -200,18 +200,22 @@ The sound that came out was identical, so both did the same work.
 
 | | Dexed | Dexide |
 |---|---|---|
-| Processor while playing | 2.20% of one core | **1.89%** |
-| Memory, one copy | 8 MB | **5 MB** |
-| Memory, nine copies | 26 MB | **7 MB** |
-| Processor, window open and idle | 7.8% | 7.5% |
-| Memory, window open | **25 MB** | 104 MB |
+| Processor while playing | 1.69% of one core | **1.48%** |
+| Memory, one copy | 6 MB | **4 MB** |
+| Memory, nine copies | 24 MB | **6 MB** |
+| Processor, window open and idle | **3.7%** | 4.9% |
+| Memory, window open | **25 MB** | 106 MB |
 
-Dexide draws its window through the graphics card's software, which takes more memory. The test machine had
-no graphics card, so the two window rows are likely to be lower on an ordinary computer.
+The arp and the chords came in 0.2.0. While they are off they cost nothing that shows: 0.1.2, without them,
+measured the same 1.48%. A line of chords that runs through the arp takes 1.1% of one core, sound included.
 
-Measured on 25 December 2026: Dexed commit 6b85c8e and Dexide 0.1.2, both release builds, on Linux with an
-Intel Xeon at 2.1 GHz, 48 kHz, 256-sample buffers, average of four runs. `tests/reference/` holds the
-test program.
+Dexide's window is larger and is drawn with the graphics card's software, which takes more memory. The test
+machine had no graphics card, so the processor did that work, and the two window rows are likely to be lower
+on an ordinary computer.
+
+Measured on 25 December 2026: Dexed commit 6b85c8e and Dexide 0.2.0, both release builds, on Linux with an
+Intel Xeon at 2.3 GHz, 48 kHz, 256-sample buffers, average of four runs (three for the window, two for the
+memory). `tests/reference/` holds the test program.
 
 ## The code
 

@@ -97,8 +97,13 @@ static const void *ext(const clap_host_t *h, const char *i) {
 static clap_host_t H = {CLAP_VERSION_INIT, 0, "bench", "x", "x", "1", ext, n1, n1, cb};
 static clap_event_midi_t E[64];
 static int ne;
-static uint32_t es(const clap_input_events_t *l) { return ne; }
-static const clap_event_header_t *eg(const clap_input_events_t *l, uint32_t i) { return &E[i].header; }
+static clap_event_param_value_t E_param[8];
+static int np;
+static double song_beat = -1;
+static uint32_t es(const clap_input_events_t *l) { return np + ne; }
+static const clap_event_header_t *eg(const clap_input_events_t *l, uint32_t i) {
+    return (int)i < np ? &E_param[i].header : &E[i - np].header;
+}
 static bool tp(const clap_output_events_t *l, const clap_event_header_t *e) { return 1; }
 static void ev(int a, int b, int c) {
     clap_event_midi_t m = {{sizeof m, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, 0}, 0, {a, b, c}};
@@ -115,6 +120,9 @@ static void run(const clap_plugin_t *p) {
     static clap_event_transport_t T = {{sizeof T, 0, 0, CLAP_EVENT_TRANSPORT, 0}};
     clap_process_t q = {0};
     q.transport = &T;
+    T.flags = song_beat < 0 ? 0 : CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_IS_PLAYING;
+    T.tempo = 120;
+    T.song_pos_beats = song_beat < 0 ? 0 : llround(song_beat * CLAP_BEATTIME_FACTOR);
     q.frames_count = BL;
     q.audio_outputs = &O;
     q.audio_outputs_count = 1;
@@ -123,7 +131,7 @@ static void run(const clap_plugin_t *p) {
     isaudio = 1;
     p->process(p, &q);
     isaudio = 0;
-    ne = 0;
+    ne = np = 0;
 }
 static void obs(void) {
     for (int i = 0; i < BL; i++) {
@@ -246,6 +254,38 @@ int main(int c, char **v) {
             run(P);
         }
         printf("cpu 32 sounds, 16 notes each  %.3f %% of one core\n", 100 * tot / 320);
+    }
+    // Dexide only: a song runs at 120, the chords play four bars and the arp plays the chords.
+    if (!strcmp(mode, "song")) {
+        const clap_plugin_params_t *pp = P->get_extension(P, CLAP_EXT_PARAMS);
+        for (int g = 0; g < 3; g++) {
+            const char *names[] = {"Chords on", "Arp on"};
+            for (uint32_t k = 0; k < pp->count(P); k++) {
+                clap_param_info_t I;
+                pp->get_info(P, k, &I);
+                for (int j = 0; j < 2; j++)
+                    if (!strcmp(I.name, names[j])) {
+                        clap_event_param_value_t m = {{sizeof m, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0},
+                                                      I.id, 0, -1, -1, -1, -1, g > j};
+                        E_param[np++] = m;
+                    }
+            }
+            double t = 0;
+            for (int s = 0; s < 32; s++) {
+                ev(0xC0, s, 0);
+                for (int k = 0; k < 1500; k++) {
+                    song_beat = k * (BL / 48000.) * 2;
+                    double u = cpu(CLOCK_THREAD_CPUTIME_ID);
+                    run(P);
+                    t += cpu(CLOCK_THREAD_CPUTIME_ID) - u;
+                }
+                song_beat = -1;
+                for (int k = 0; k < 1500; k++)
+                    run(P);
+            }
+            const char *what[] = {"both off, silent", "chords", "chords and arp"};
+            printf("song, %-18s %.3f %% of one core\n", what[g], 100 * t / (32 * 1500 * BL / 48000.));
+        }
     }
     if (!strcmp(mode, "gui")) {
         const clap_plugin_gui_t *g = P->get_extension(P, CLAP_EXT_GUI);

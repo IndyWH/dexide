@@ -39,3 +39,4 @@ argument to hear it without them.
 
 `cpu` prints the processor time, and a number for each sound that is the same when the samples are the same.
 `mem` prints the memory of one copy and of nine. `gui` opens the window and measures it.
+`song` plays Dexide's chords and arp in a song and measures that.
