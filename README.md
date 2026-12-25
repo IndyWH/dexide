@@ -25,9 +25,9 @@ It loads and saves the same `.syx` files as Dexed and the DX7, and it comes with
 
 ## Hear it
 
-[![Play the clip](docs/clip.png)](docs/dexide-clip.mp4)
+https://github.com/user-attachments/assets/7591f97e-33f1-4405-9200-43769726e473
 
-Click the picture for a 38-second clip with sound. The chords play Pachelbel's Canon, then the arp joins in, then
+A 38-second clip. Turn the sound on. The chords play Pachelbel's Canon, then the arp joins in, then
 the tune. The sound is E.PIANO 11, one of the built-in sounds, with no effects added. The mouse and the notes
 follow a script.
 
