@@ -7,7 +7,7 @@ which models the Yamaha DX7 of 1983.
 
 It runs in three ways:
 
-- on its own, as a desktop app on Linux and macOS
+- on its own, as a desktop app on Linux, Windows and macOS
 - as a CLAP or VST3 plugin in a music program
 - as an Audio Unit in Logic on a Mac
 
@@ -23,7 +23,7 @@ It loads and saves the same `.syx` files as Dexed and the DX7, and it comes with
 | Mac app and Audio Unit | New. Nobody has played it in Logic yet |
 | A real MIDI keyboard | Not tried yet |
 | Sending sounds to a real DX7 | Not tried yet |
-| Windows | Not set up |
+| Windows app and plugins | New. They open, play and pass pluginval's non-window tests in Wine, a Windows emulator. Nobody has tried them on a real Windows PC yet |
 
 If you try one of these, please open an issue and say how it went.
 
@@ -41,6 +41,21 @@ same script.
 
 Everything goes into your home folder: `~/.local/bin/dexide`, `~/.clap/Dexide.clap` and
 `~/.vst3/Dexide.vst3`.
+
+## Install on Windows
+
+1. Download `dexide-windows-x86_64.zip` from the [Releases page](https://github.com/IndyWH/dexide/releases).
+2. Right-click it and choose Extract All.
+3. Open the `Dexide` folder and double-click `Dexide.exe`.
+
+Windows may say it protected your PC, because the program is not signed. Choose More info, then
+Run anyway.
+
+To use Dexide in a music program, copy `Dexide.vst3` into `C:\Program Files\Common Files\VST3`, or
+`Dexide.clap` into `C:\Program Files\Common Files\CLAP`. Make the folder if it is not there.
+
+To compile it yourself, install [Rust](https://rustup.rs) with the Visual Studio C++ build tools and run
+`cargo build --release -p dexide-app -p dexide-plugin`.
 
 ## Install on a Mac
 
@@ -64,7 +79,7 @@ Everything goes into your home folder: `~/.local/bin/dexide`, `~/.clap/Dexide.cl
 
 Orange operators are the ones you hear. Teal operators shape the sound of another operator.
 
-Your banks are in `~/.local/share/Dexide/Banks` on Linux and
+Your banks are in `~/.local/share/Dexide/Banks` on Linux, `%APPDATA%\Dexide\Banks` on Windows and
 `~/Library/Application Support/Dexide/Banks` on a Mac.
 
 ## How close it is to Dexed

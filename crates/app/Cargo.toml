@@ -18,3 +18,7 @@ crossbeam-queue = "0.3"
 midir = "0.11"
 # Kept at the same version as the plugin's window, which decides it.
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "glow", "wayland", "x11"] }
+
+# Gives the Windows program its icon and version.
+[build-dependencies]
+winresource = "0.1.34"

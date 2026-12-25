@@ -40,10 +40,44 @@ jobs:
       - name: Apple's own test of the Audio Unit
         run: auval -v aumu Dxid Indy
 
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      # So that people need no extra Microsoft download.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p dexide-app -p dexide-plugin
+      - name: Pack the app and the plugins
+        run: |
+          mkdir -p out/Dexide/Dexide.vst3/Contents/x86_64-win
+          cp target/release/dexide.exe out/Dexide/Dexide.exe
+          cp target/release/dexide.dll out/Dexide/Dexide.clap
+          cp target/release/dexide.dll out/Dexide/Dexide.vst3/Contents/x86_64-win/Dexide.vst3
+          cp docs/windows.txt "out/Dexide/How to install.txt"
+          cp -r LICENSE LICENSES README.md out/Dexide/
+          cd out && 7z a ../dexide-windows-x86_64.zip Dexide
+      # Without the window tests: the GitHub machine has no graphics card.
+      - name: Test the VST3 plugin with pluginval
+        run: |
+          curl -sSfL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          7z x pluginval.zip -opluginval
+          ./pluginval/pluginval.exe --strictness-level 10 --skip-gui-tests --validate out/Dexide/Dexide.vst3
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dexide-windows-x86_64.zip
+
   # Publishes a release when the version in Cargo.toml has none yet.
   release:
     if: github.event_name == 'push'
-    needs: linux
+    needs: [linux, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -54,12 +88,12 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: linux
+          merge-multiple: true
       - run: |
           version=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           if gh release view "$version" >/dev/null 2>&1; then
             echo "$version is already published"
           else
-            gh release create "$version" dexide-linux-x86_64.zip --target "$GITHUB_SHA" --title "Dexide $version" \
-              --notes "Ready-made for Linux: unzip, then run ./scripts/install-linux.sh. On a Mac, build it from the source with ./scripts/install-mac.sh."
+            gh release create "$version" dexide-linux-x86_64.zip dexide-windows-x86_64.zip --target "$GITHUB_SHA" --title "Dexide $version" \
+              --notes "Linux: unzip, then run ./scripts/install-linux.sh. Windows: unzip, then open Dexide.exe; How to install.txt covers the plugins. Mac: build it from the source with ./scripts/install-mac.sh."
           fi

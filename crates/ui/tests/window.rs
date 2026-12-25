@@ -22,6 +22,7 @@ impl Window {
             unsafe {
                 std::env::set_var("XDG_DATA_HOME", &dir);
                 std::env::set_var("HOME", &dir);
+                std::env::set_var("APPDATA", &dir);
                 std::env::set_var("PATH", "");
             }
         });
